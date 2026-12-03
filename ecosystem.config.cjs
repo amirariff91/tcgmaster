@@ -1,24 +1,13 @@
 /**
- * PM2 Ecosystem Config — TCGMaster 24/7 Scraper Supervision
+ * PM2 Ecosystem Config — TCGMaster 24/7 Scraper & Cron Supervision
  *
- * Usage:
- *   pm2 start ecosystem.config.cjs        # Start all workers
- *   pm2 save                               # Persist on reboot
- *   pm2 startup                            # Auto-start after system restart
- *   pm2 logs                               # Live logs from all workers
- *   pm2 status                             # Health overview
- *   pm2 stop all                           # Graceful stop
+ * Connection pool budget across all 13 workers:
+ *   4 lockstep workers * 3  = 12 connections
+ *   9 background/cron  * 2  = 18 connections
+ *   Total worker cap        = 30 connections (well below Postgres max_connections = 100)
  *
- * Safe mode (slower, extra ban-safe):
- *   SAFE_MODE=1 pm2 start ecosystem.config.cjs
- *
- * Workers:
- *   scraper-en-op  — TCGCSV for English One Piece (fast, JSON API, no Puppeteer)
- *   scraper-jp-op  — Yuyutei + PriceCharting for Japanese One Piece
- *   scraper-dbfw   — CardRush for Dragon Ball Fusion World
- *   scraper-en-dbfw — TCGCSV for English Dragon Ball Fusion World
- *   artist-vision  — Ollama Cloud vision artist extractor for EN OP cards
- *   variant-mapper — Ollama Cloud variant mapping for English cards
+ * Every worker sets `kill_timeout: 12000` (> 8s Chrome force-close deadline) to
+ * guarantee clean browser teardown on PM2 restarts.
  */
 
 const SAFE_MODE = process.env.SAFE_MODE === '1';
@@ -31,9 +20,10 @@ module.exports = {
     {
       name: 'worker-onepiece',
       script: 'bun',
-      args: 'run scripts/price-engine/run-lockstep-worker.ts --game one-piece --loop',
+      args: 'run packages/workers/src/jobs/run-lockstep-worker.ts --game one-piece --loop',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '3',
       },
       watch: false,
       autorestart: true,
@@ -49,9 +39,10 @@ module.exports = {
     {
       name: 'worker-pokemon',
       script: 'bun',
-      args: 'run scripts/price-engine/run-lockstep-worker.ts --game pokemon --loop',
+      args: 'run packages/workers/src/jobs/run-lockstep-worker.ts --game pokemon --loop',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '3',
       },
       watch: false,
       autorestart: true,
@@ -67,9 +58,10 @@ module.exports = {
     {
       name: 'worker-dbfw',
       script: 'bun',
-      args: 'run scripts/price-engine/run-lockstep-worker.ts --game dbfw --loop',
+      args: 'run packages/workers/src/jobs/run-lockstep-worker.ts --game dbfw --loop',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '3',
       },
       watch: false,
       autorestart: true,
@@ -85,9 +77,10 @@ module.exports = {
     {
       name: 'worker-riftbound',
       script: 'bun',
-      args: 'run scripts/price-engine/run-lockstep-worker.ts --game riftbound --loop',
+      args: 'run packages/workers/src/jobs/run-lockstep-worker.ts --game riftbound --loop',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '3',
       },
       watch: false,
       autorestart: true,
@@ -107,9 +100,10 @@ module.exports = {
     {
       name: 'scraper-resolver',
       script: 'bun',
-      args: 'run scripts/price-engine/resolver.ts --source pricecharting --loop',
+      args: 'run packages/workers/src/jobs/resolver.ts --source pricecharting --loop',
       env: {
         RESOLVER_SLEEP_MS: '20000',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
       autorestart: true,
@@ -122,23 +116,22 @@ module.exports = {
       error_file: './logs/scraper-resolver-error.log',
       time: true,
     },
-    // Vision Artist Extractor (Gemini) — EN One Piece first
-    // Runs as idle-loop: waits 5min when backlog is empty
-    // Expand to JA OP + DBFW in Phase 2
+
+    // ─────────────────────────────────────────────
+    // Vision Artist Extractor (Ollama Cloud)
     // ─────────────────────────────────────────────
     {
       name: 'artist-vision',
       script: 'bun',
-      args: 'run scripts/extract-artists.ts',
+      args: 'run packages/workers/src/jobs/extract-artists.ts',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
-      // The script exits(1) without GEMINI_API_KEY. Don't restart it forever in that
-      // case — the price scrapers are independent and must not be drowned in its logs.
       autorestart: true,
       kill_timeout: 12000,
-      restart_delay: 10000,  // Longer delay — vision API errors can be transient
+      restart_delay: 10000,
       max_restarts: 30,
       min_uptime: '10s',
       log_file: './logs/artist-vision.log',
@@ -147,17 +140,19 @@ module.exports = {
     },
 
     // ─────────────────────────────────────────────
-    // Variant Mapper (Ollama Cloud) — English cards
+    // Variant Mapper (Ollama Cloud)
     // ─────────────────────────────────────────────
     {
       name: 'variant-mapper',
       script: 'bun',
-      args: 'run scripts/generate-variant-mapping.ts',
+      args: 'run packages/workers/src/jobs/generate-variant-mapping.ts',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
       autorestart: true,
+      kill_timeout: 12000,
       restart_delay: 10000,
       max_restarts: 30,
       min_uptime: '10s',
@@ -167,17 +162,19 @@ module.exports = {
     },
 
     // ─────────────────────────────────────────────
-    // Image Downloader — Background Worker
+    // Image Downloader — Background Worker (with exponential failure backoff)
     // ─────────────────────────────────────────────
     {
       name: 'image-downloader',
       script: 'bun',
-      args: 'run scripts/image-downloader.ts',
+      args: 'run packages/workers/src/jobs/image-downloader.ts',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
       autorestart: true,
+      kill_timeout: 12000,
       restart_delay: 5000,
       max_restarts: 50,
       min_uptime: '10s',
@@ -192,12 +189,14 @@ module.exports = {
     {
       name: 'historical-snkrdunk',
       script: 'bun',
-      args: 'run scripts/historical-snkrdunk-worker.ts',
+      args: 'run packages/workers/src/jobs/historical-snkrdunk-worker.ts',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
       autorestart: true,
+      kill_timeout: 12000,
       restart_delay: 5000,
       max_restarts: 50,
       min_uptime: '10s',
@@ -212,12 +211,14 @@ module.exports = {
     {
       name: 'historical-pc',
       script: 'bun',
-      args: 'run scripts/historical-pc-worker.ts',
+      args: 'run packages/workers/src/jobs/historical-pc-worker.ts',
       env: {
         SAFE_MODE: SAFE_MODE ? '1' : '0',
+        DATABASE_POOL_MAX: '2',
       },
       watch: false,
       autorestart: true,
+      kill_timeout: 12000,
       restart_delay: 5000,
       max_restarts: 50,
       min_uptime: '10s',
@@ -227,22 +228,66 @@ module.exports = {
     },
 
     // ─────────────────────────────────────────────
-    // POPULATION SCRAPERS
+    // Population Scrapers (PSA, BGS, CGC, TAG)
     // ─────────────────────────────────────────────
     {
       name: 'pop-scraper-master',
       script: 'bun',
-      args: 'run scripts/scrapers/pop/master.ts',
+      args: 'run packages/workers/src/jobs/pop/master.ts',
+      env: {
+        DATABASE_POOL_MAX: '2',
+      },
       watch: false,
       autorestart: true,
+      kill_timeout: 12000,
       restart_delay: 15000,
       exp_backoff_restart_delay: 5000,
       max_restarts: 50,
       min_uptime: '30s',
-      max_memory_restart: '1000M', // Protective safety net
+      max_memory_restart: '1000M',
       log_file: './logs/pop-scraper-master.log',
       error_file: './logs/pop-scraper-master-error.log',
       time: true,
-    }
+    },
+
+    // ─────────────────────────────────────────────
+    // Migrated Scheduled Cron Jobs (Zero Inngest)
+    // ─────────────────────────────────────────────
+    {
+      name: 'cron-check-alerts',
+      script: 'bun',
+      args: 'run packages/workers/src/jobs/check-alerts-cron.ts',
+      env: {
+        DATABASE_POOL_MAX: '2',
+        ALERTS_CRON_INTERVAL_MS: '14400000', // 4 hours
+      },
+      watch: false,
+      autorestart: true,
+      kill_timeout: 12000,
+      restart_delay: 10000,
+      max_restarts: 30,
+      min_uptime: '10s',
+      log_file: './logs/cron-check-alerts.log',
+      error_file: './logs/cron-check-alerts-error.log',
+      time: true,
+    },
+    {
+      name: 'cron-sync-limitless',
+      script: 'bun',
+      args: 'run packages/workers/src/jobs/sync-limitless-cron.ts',
+      env: {
+        DATABASE_POOL_MAX: '2',
+        LIMITLESS_CRON_INTERVAL_MS: '43200000', // 12 hours
+      },
+      watch: false,
+      autorestart: true,
+      kill_timeout: 12000,
+      restart_delay: 10000,
+      max_restarts: 30,
+      min_uptime: '10s',
+      log_file: './logs/cron-sync-limitless.log',
+      error_file: './logs/cron-sync-limitless-error.log',
+      time: true,
+    },
   ],
 };

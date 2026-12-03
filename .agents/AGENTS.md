@@ -1,11 +1,15 @@
-# TCGMaster Agent Rules
+# TCGMaster Agent Guide
 
-## Credit Conservation
-- **Never launch browser subagents for verification after making code changes.** Code changes are self-evident from reading the diff. Only launch browser subagents when the user *explicitly* asks for a screenshot, demo, or visual verification.
-
-## Architecture Context (self-hosted Coolify)
-- **Self-hosted**: This repo runs on a self-hosted **Coolify** instance (miccy-nano), not Vercel/Supabase Cloud. Since 2026-08-06 it uses **plain Postgres 16** (`pg`, `lib/db/client.ts`) for all data and **Better Auth** (`lib/auth.ts`) for auth — not supabase-js. Legacy `NEXT_PUBLIC_SUPABASE_*`/`SUPABASE_SECRET_KEY` env vars are retained only for rollback.
-- **Environment Variables**: Always refer users to `.env.example` when discussing configuration; self-hosted keys differ from cloud keys.
+## Architecture (Self-Hosted Coolify)
+- **Monorepo (Bun workspaces)**:
+  - `packages/shared` — Postgres 16 (`pg`), Valkey (`ioredis`, fail-open), canonical domain invariants (`CardIdentity`, `CanonicalGrade`, `PositiveUsd`, `CardPath`), pricing/search/sorting/security modules, Zod schemas, Cloudflare R2 helpers.
+  - `packages/workers` — Independent PM2 Bun scraper/cron workers (`ecosystem.config.cjs`) with capped DB pools and `/proc`-based Chrome orphan reaper.
+  - `apps/web` — Astro 7.4 (`@astrojs/node` + React 19 islands + Tailwind v4 + Better Auth + `@sentry/astro` + GTM) deployed on Coolify (`miccy-nano`) behind Cloudflare HTML Edge Cache.
+- **Database**: Plain Postgres 16 (`db/migrations/`), not Supabase. Check `.env.example` for configuration.
 
 ## Data Preservation Policy
-- **NO DELETE DATA**: Never permanently delete scraped data from `price_history`. If data is corrupt, collected from the wrong URL, or otherwise invalid, **MOVE IT** to the `price_quarantine` table with an appropriate reason (e.g., `manual-mapping-correction`). Data is expensive to collect; we preserve it securely in quarantine instead of destroying it.
+- **NO DELETE DATA**: Never delete rows directly from `price_history`. Always call the atomic Postgres RPC `quarantine_and_move_history(card_id, source, reason, notes)` (which moves rows into `price_quarantine` inside one transaction and scrubs `card_price_current`).
+
+## Verification
+- Run `bun run typecheck`, `bun run test`, and `bun run build`.
+- Only launch browser subagents when the user explicitly requests screenshots or visual verification.

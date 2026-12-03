@@ -1,82 +1,34 @@
 {
   "name": "tcgmaster",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
+    "dev": "bun --filter @tcgmaster/web dev",
+    "build": "bun --filter @tcgmaster/web build",
+    "start": "node apps/web/dist/server/entry.mjs",
+    "typecheck": "bun --filter @tcgmaster/shared typecheck && bun --filter @tcgmaster/workers typecheck && bun --filter @tcgmaster/web typecheck",
     "test": "vitest run",
+    "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui",
-    "scrape:all": "bun run scripts/price-engine/queue-english-op.ts & bun run scripts/price-engine/queue-jp-op.ts & bun run scripts/price-engine/queue-dbfw.ts & bun run scripts/price-engine/queue-english-dbfw.ts & wait",
-    "scrape:all:safe": "SAFE_MODE=1 bun run scripts/price-engine/queue-english-op.ts & SAFE_MODE=1 bun run scripts/price-engine/queue-jp-op.ts & SAFE_MODE=1 bun run scripts/price-engine/queue-dbfw.ts & SAFE_MODE=1 bun run scripts/price-engine/queue-english-dbfw.ts & wait",
-    "scrape:artists": "bun run scripts/extract-artists.ts",
-    "scrape:artists:safe": "SAFE_MODE=1 bun run scripts/extract-artists.ts",
-    "historical:snkrdunk": "bun run scripts/historical-snkrdunk-worker.ts",
-    "historical:pricecharting": "bun run scripts/historical-pc-worker.ts"
-  },
-  "dependencies": {
-    "@google/genai": "^2.11.0",
-    "@hookform/resolvers": "^5.2.2",
-    "@supabase/ssr": "^0.8.0",
-    "@supabase/supabase-js": "^2.91.0",
-    "@tanstack/react-query": "^5.90.19",
-    "@upstash/redis": "^1.36.1",
-    "aws4fetch": "^1.0.20",
-    "better-auth": "^1.4.19",
-    "cheerio": "^1.2.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "compromise": "^14.14.5",
-    "date-fns": "^4.1.0",
-    "dotenv": "^17.4.2",
-    "exceljs": "^4.4.0",
-    "framer-motion": "^12.42.2",
-    "got-scraping": "^4.2.1",
-    "inngest": "^3.54.2",
-    "lightweight-charts": "^5.1.0",
-    "lucide-react": "^0.562.0",
-    "next": "16.1.4",
-    "nuqs": "^2.8.6",
-    "pg": "^8.22.0",
-    "posthog-js": "^1.103.0",
-    "puppeteer": "^25.3.0",
-    "puppeteer-extra": "^3.3.6",
-    "puppeteer-extra-plugin-stealth": "^2.11.2",
-    "puppeteer-real-browser": "^1.4.4",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "react-hook-form": "^7.71.1",
-    "recharts": "^3.7.0",
-    "tailwind-merge": "^3.4.0",
-    "zod": "^4.3.5"
+    "scrape:onepiece": "bun run packages/workers/src/jobs/run-lockstep-worker.ts --game one-piece",
+    "scrape:pokemon": "bun run packages/workers/src/jobs/run-lockstep-worker.ts --game pokemon",
+    "scrape:dbfw": "bun run packages/workers/src/jobs/run-lockstep-worker.ts --game dbfw",
+    "scrape:riftbound": "bun run packages/workers/src/jobs/run-lockstep-worker.ts --game riftbound",
+    "migrate:boboiboy-r2": "bun run packages/workers/scripts/migrate-boboiboy-r2.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.40.0",
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.1.4",
-    "supabase": "^2.109.1",
-    "tailwindcss": "^4",
-    "typescript": "^5",
+    "@types/node": "^22.0.0",
+    "fast-check": "^4.11.0",
+    "typescript": "^5.8.0",
     "vitest": "^4.0.18"
   },
-  "ignoreScripts": [
-    "sharp",
-    "unrs-resolver"
-  ],
   "trustedDependencies": [
-    "sharp",
-    "unrs-resolver"
-  ],
-  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
-  "optionalDependencies": {
-    "lightningcss-linux-x64-gnu": "*",
-    "lightningcss-linux-x64-musl": "*"
-  }
+    "esbuild",
+    "sharp"
+  ]
 }

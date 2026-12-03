@@ -1,64 +1,62 @@
 # syntax=docker/dockerfile:1
-FROM node:22-slim AS builder
+# Lean Astro 7.4 Web Container (zero Puppeteer, zero Chromium, zero Supabase, zero devDeps)
 
+FROM oven/bun:1.4-slim AS builder
 WORKDIR /app
 
-# Copy package files
-COPY package.json package-lock.json* ./
-
-# puppeteer is only used by the scrapers (lib/price-engine/*, scripts/*), never by the
-# Next.js app. Its postinstall Chrome download needs `unzip`, which node:*-slim lacks —
-# skipping it keeps the web image buildable and smaller. See Dockerfile.scraper.
 ENV PUPPETEER_SKIP_DOWNLOAD=1
+ENV ASTRO_BUILD=1
 
-# Install ALL deps (NODE_ENV=development ensures optional native binaries are included).
-# Must fail loudly: a masked failure here surfaces later as a confusing "next: not found".
-RUN NODE_ENV=development npm ci
+COPY package.json bun.lock tsconfig.base.json ./
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/workers/package.json ./packages/workers/
+COPY apps/web/package.json ./apps/web/
 
-# Linux-specific binaries the macOS lockfile skips. Genuinely optional, so this one
-# step may fail without failing the build.
-RUN npm install --no-save \
-      @tailwindcss/oxide-linux-x64-gnu \
-      lightningcss-linux-x64-gnu \
-      lightningcss-linux-x64-musl \
-    || echo "optional native binaries unavailable; continuing"
+RUN bun install --frozen-lockfile
 
-# Copy source
-COPY . .
+COPY packages/shared ./packages/shared
+COPY apps/web ./apps/web
 
-# Build Next.js
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
-# NEXT_PUBLIC_* is inlined into the client bundle at BUILD time. The card-image CDN loader
-# reads NEXT_PUBLIC_IMAGE_CDN, so it must be present HERE (set as a Coolify BUILD variable,
-# e.g. https://images.tcgmaster.com) and the image rebuilt to flip delivery on/off.
-# Unset (default) → card images use the built-in optimizer / pass-through, no CDN.
-ARG NEXT_PUBLIC_IMAGE_CDN
-ENV NEXT_PUBLIC_IMAGE_CDN=$NEXT_PUBLIC_IMAGE_CDN
-RUN npm run build
+ARG PUBLIC_IMAGE_CDN
+ARG PUBLIC_GTM_ID
+ARG PUBLIC_GSC_VERIFICATION
+ARG SENTRY_DSN
+ENV PUBLIC_IMAGE_CDN=$PUBLIC_IMAGE_CDN
+ENV PUBLIC_GTM_ID=$PUBLIC_GTM_ID
+ENV PUBLIC_GSC_VERIFICATION=$PUBLIC_GSC_VERIFICATION
+ENV SENTRY_DSN=$SENTRY_DSN
 
-# Production image
+RUN bun --filter @tcgmaster/web build
+
+# Prune dev/worker dependencies for production runtime
+FROM oven/bun:1.4-slim AS prod-deps
+WORKDIR /app
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+COPY package.json bun.lock ./
+COPY packages/shared/package.json ./packages/shared/
+COPY apps/web/package.json ./apps/web/
+# Exclude packages/workers so Puppeteer/Chromium/cheerio are never installed in web runner
+RUN bun -e '
+  const p = JSON.parse(await Bun.file("package.json").text());
+  p.workspaces = ["packages/shared", "apps/web"];
+  await Bun.write("package.json", JSON.stringify(p, null, 2));
+' && bun install --production
+
 FROM node:22-slim AS runner
 WORKDIR /app
 
-# Coolify's healthcheck shells into the container and probes with curl (falling back
-# to wget); node:22-slim ships neither, so without this the container is reported
-# unhealthy and the deploy rolls back even though the app is serving fine.
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV HOST=0.0.0.0
+ENV PORT=3000
 
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./package.json
-# `next start` reads images.remotePatterns from next.config at RUNTIME. Without this,
-# the image optimizer has an empty remote allowlist and /_next/image returns
-# 400 "url parameter is not allowed" for every card image (Supabase Storage, CDNs, etc.).
-COPY --from=builder /app/next.config.ts ./next.config.ts
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=builder /app/packages/shared ./packages/shared
+COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --from=builder /app/apps/web/package.json ./apps/web/package.json
 
 EXPOSE 3000
 
-CMD ["npm", "start"]
+CMD ["node", "apps/web/dist/server/entry.mjs"]

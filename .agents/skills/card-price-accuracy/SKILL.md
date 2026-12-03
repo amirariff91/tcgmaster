@@ -83,7 +83,6 @@ When executing automated mapping fixes or auditing source URLs for cards, ALWAYS
 **Symptom:** A card has a completely incorrect URL mapped (e.g., Manga Shanks points to the $7 Base Shanks on PriceCharting). Fixing the URL in the database does NOT erase the corrupted historical data, leaving the charts poisoned permanently.
 **Root Cause:** The system must purge the old data, but strict "no delete data" policies prevent dropping rows from `price_history`.
 **Resolution Logic:**
-- **NEVER** use `DELETE FROM price_history` without a backup.
-- **ALWAYS** perform a **Quarantine Migration**: Move the corrupted rows from `price_history` into the `price_quarantine` table (e.g., `INSERT INTO price_quarantine SELECT ... FROM price_history`, then `DELETE FROM price_history`).
-- This instantly scrubs the frontend UI charts (which strictly pull from `price_history`) while permanently preserving the data in the quarantine vault for auditing.
-- Follow up by scrubbing the corrupted source from `card_price_current` and triggering a re-scrape to populate the fresh, correct data.
+- **NEVER** use raw `DELETE FROM price_history`.
+- **ALWAYS** call the atomic Postgres RPC `SELECT quarantine_and_move_history($card_id, $source, $reason, $notes)` (defined in `db/migrations/20261203000100_schema_enum_and_invariants.sql`), which copies the corrupted rows into `price_quarantine`, deletes them from `price_history`, and scrubs/recomputes `card_price_current` inside a single transaction.
+- Follow up by triggering a re-scrape to populate the fresh, correct data.

@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TCGMaster
 
-## Getting Started
+Multi-TCG market price intelligence, competitive deck tracking, and collection management for **Pokémon, One Piece, Dragon Ball Fusion World, Riftbound, and Monsta Galaxy**.
 
-First, run the development server:
+## Architecture (Bun Workspaces · Coolify Self-Hosted)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```text
+packages/
+  shared/    # Plain Postgres 16 (pg), fail-open Valkey + LRU cache, Better Auth,
+             # canonical domain invariants (CardIdentity, CanonicalGrade, PositiveUsd, CardPath),
+             # search/sorting/currency/security modules, Zod v4 schemas, Cloudflare R2 helpers
+  workers/   # Independent PM2 Bun scraper & cron workers (ecosystem.config.cjs),
+             # /proc-based PID-reuse-safe Chrome orphan reaper, batched UNNEST writes,
+             # Valkey rate-limiter, alert/Limitless crons, R2 migration scripts
+apps/
+  web/       # Astro 7.4 (@astrojs/node + Vite 8/Rolldown + Tailwind v4 + React 19 islands +
+             # @sentry/astro + native GTM/GSC) behind Cloudflare HTML Edge Cache
+db/
+  migrations/ # Numbered PostgreSQL 16 migrations + atomic quarantine_and_move_history RPC
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local Development
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cp .env.example .env.local
+PUPPETEER_SKIP_DOWNLOAD=1 bun install
+bun run dev          # Astro 7 dev server on http://localhost:3000
+bun run typecheck    # tsc --noEmit (shared, workers) + astro check (web)
+bun run test         # Vitest unit + fast-check property-based + exhaustive state tests
+bun run build        # Astro 7 standalone production build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Production Deployment (Coolify)
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Web (`Dockerfile`)**: Lean Node 22 standalone Astro 7 runner (zero Puppeteer/Chromium/Supabase). Set `DATABASE_URL`, `REDIS_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `PUBLIC_GTM_ID`, `PUBLIC_GSC_VERIFICATION`, `PUBLIC_IMAGE_CDN`, `SENTRY_DSN`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_PURGE_TOKEN`, `CRON_SECRET`.
+- **Workers (`Dockerfile.scraper`)**: Bun + Chromium under `tini` + `pm2-runtime ecosystem.config.cjs` (capped DB pools per worker).
+- **Database**: Apply `db/migrations/*.sql` against Postgres 16. Never delete directly from `price_history`; use `SELECT quarantine_and_move_history(...)`.
