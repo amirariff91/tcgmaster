@@ -1,0 +1,20 @@
+---
+import { getUserAlerts } from '@tcgmaster/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { AlertsManager } from '../components/alerts/AlertsManager';
+import { setPrivateHeaders } from '../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+const user = Astro.locals.user!;
+const alerts = await getUserAlerts(user.id).catch(() => []);
+---
+
+<BaseLayout title="Price Alerts" noindex={true}>
+  <section class="container max-w-4xl pt-28 pb-20 space-y-6">
+    <div class="border-b border-white/10 pb-5">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Watchlist</p>
+      <h1 class="text-3xl font-black text-white mt-1">Price Alerts</h1>
+    </div>
+    <AlertsManager client:load initialAlerts={alerts} />
+  </section>
+</BaseLayout>

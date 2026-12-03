@@ -1,0 +1,37 @@
+{
+  "name": "@tcgmaster/web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --port 3000",
+    "build": "astro build",
+    "preview": "astro preview --port 3000",
+    "typecheck": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/node": "^11.1.15",
+    "@astrojs/react": "^7.1.9",
+    "@nanostores/react": "^2.0.1",
+    "@sentry/astro": "^11.23.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tcgmaster/shared": "workspace:*",
+    "astro": "^7.4.14",
+    "better-auth": "^1.4.19",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.562.0",
+    "nanostores": "^1.5.5",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "recharts": "^3.7.0",
+    "tailwind-merge": "^3.4.0",
+    "tailwindcss": "^4.1.0",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}

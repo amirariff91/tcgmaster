@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 86400, swr: 604800 });
+
+const articles = [
+  {
+    title: 'How Cross-Marketplace Verification Stops Variant Price Pollution',
+    category: 'Data Integrity',
+    summary: 'Why matching Manga, SP, and Alternate Art cards requires strict card-number boundary parsing and variant inverse constraints.',
+    href: '/search',
+  },
+  {
+    title: 'Understanding Raw vs. Graded Spreads Across PSA, BGS, CGC & ARS',
+    category: 'Market Intelligence',
+    summary: 'How unified grade canonicalization compares Japanese ARS 10+ and PSA 10 comps against raw retail baselines.',
+    href: '/one-piece',
+  },
+  {
+    title: 'Competitive Tournament Deck Costs: Reading the Meta',
+    category: 'Competitive Play',
+    summary: 'Explore live leader shares and lowest-cost functional decklists across recent One Piece tournament tops.',
+    href: '/decks',
+  },
+];
+---
+
+<BaseLayout title="Blog & Market Notes" description="TCG market insights, data integrity notes, and collector guides from TCGMaster.">
+  <section class="container max-w-4xl pt-32 pb-24 space-y-10">
+    <div class="space-y-3">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Editorial</p>
+      <h1 class="text-4xl md:text-5xl font-black tracking-tight text-white">TCGMaster Journal</h1>
+      <p class="text-zinc-400 text-lg">Market analysis, grading data notes, and collector guides.</p>
+    </div>
+
+    <div class="grid gap-6">
+      {articles.map((post) => (
+        <a
+          href={post.href}
+          class="group block rounded-2xl border border-white/10 bg-white/[0.03] hover:border-orange-500/40 hover:bg-white/[0.05] p-6 transition-all"
+        >
+          <span class="text-xs font-bold uppercase tracking-widest text-orange-400">{post.category}</span>
+          <h2 class="mt-2 text-xl font-bold text-white group-hover:text-orange-300 transition-colors">{post.title}</h2>
+          <p class="mt-2 text-sm text-zinc-400 leading-relaxed">{post.summary}</p>
+        </a>
+      ))}
+    </div>
+  </section>
+</BaseLayout>

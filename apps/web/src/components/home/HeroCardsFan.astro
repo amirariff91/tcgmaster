@@ -1,0 +1,51 @@
+---
+const CARDS = [
+  { id: 1, src: 'https://images.tcgmaster.com/one-piece/op-op05-119_p2-ja.png', alt: 'One Piece Manga Shanks', rot: '-25deg', y: '34px', x: '-140px' },
+  { id: 2, src: 'https://images.pokemontcg.io/base1/4_hires.png', alt: 'Pokemon Charizard Holo', rot: '-15deg', y: '13px', x: '-84px' },
+  { id: 3, src: '/images/cards/boboiboy/boboiboy-pek-versus-049-boboiboy-frostfire.jpg', alt: 'Monsta Galaxy BoBoiBoy FrostFire', rot: '-5deg', y: '0px', x: '-28px' },
+  { id: 4, src: 'https://cmsassets.rgpub.io/sanity/images/dsfx7636/game_data_live/1cea41a2b9c3de59a1c95ceacc59950be1d01907-744x1039.png?accountingTag=RB', alt: 'Riftbound Evelynn Entrancing', rot: '5deg', y: '0px', x: '28px' },
+  { id: 5, src: 'https://images.tcgmaster.com/dbfw/promotion/FB01-096-p2.webp', alt: 'Dragon Ball Son Goku SCR', rot: '15deg', y: '13px', x: '84px' },
+  { id: 6, src: 'https://images.tcgmaster.com/one-piece/op-op13-118_p3-ja.png', alt: 'One Piece Wanted Gold', rot: '25deg', y: '34px', x: '140px' },
+];
+---
+
+<div class="hero-fan relative w-full max-w-3xl mx-auto h-[260px] sm:h-[380px] flex items-center justify-center mt-6">
+  <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[70%] h-[70%] bg-orange-500/20 blur-[100px] rounded-full pointer-events-none" />
+  {CARDS.map((card, idx) => (
+    <div
+      class="hero-fan-card absolute cursor-pointer w-[90px] h-[125px] sm:w-[170px] sm:h-[240px] rounded-xl sm:rounded-2xl border border-white/20 overflow-hidden shadow-2xl bg-black/40 origin-bottom"
+      style={`--x:${card.x};--y:${card.y};--rot:${card.rot};z-index:${10 + idx};`}
+    >
+      <img
+        src={card.src}
+        alt={card.alt}
+        loading={idx < 3 ? 'eager' : 'lazy'}
+        decoding="async"
+        class="w-full h-full object-cover"
+      />
+    </div>
+  ))}
+</div>
+
+<style>
+  .hero-fan {
+    perspective: 1200px;
+    --fan-scale: 0.65;
+  }
+  @media (min-width: 400px) {
+    .hero-fan { --fan-scale: 0.78; }
+  }
+  @media (min-width: 640px) {
+    .hero-fan { --fan-scale: 1; }
+  }
+  .hero-fan-card {
+    transform: translate3d(calc(var(--x) * var(--fan-scale)), calc(var(--y) * var(--fan-scale)), 0) rotate(var(--rot)) rotateX(10deg);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease;
+    will-change: transform;
+  }
+  .hero-fan-card:hover {
+    transform: translate3d(calc(var(--x) * var(--fan-scale)), calc((var(--y) - 36px) * var(--fan-scale)), 0) rotate(var(--rot)) scale(1.08);
+    box-shadow: 0 35px 70px -15px rgba(249, 115, 22, 0.65);
+    z-index: 40 !important;
+  }
+</style>

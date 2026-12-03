@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 86400, swr: 604800 });
+---
+
+<BaseLayout title="Privacy Policy" description="TCGMaster privacy policy covering accounts, collections, analytics, and data retention.">
+  <article class="container max-w-3xl pt-32 pb-24 space-y-6 text-zinc-300 leading-relaxed">
+    <h1 class="text-4xl font-black text-white">Privacy Policy</h1>
+    <p class="text-sm text-zinc-500">Last updated: December 2026</p>
+    <p>
+      TCGMaster collects only the information necessary to provide authentication, saved card collections, and price alert notifications. Account credentials are managed via secure hashed passwords or OAuth providers.
+    </p>
+    <h2 class="text-xl font-bold text-white pt-4">Analytics &amp; Telemetry</h2>
+    <p>
+      We use Google Tag Manager (Google Analytics 4 and Microsoft Clarity) and Sentry error monitoring to measure site reliability and improve search relevance. We do not sell personal user data to third parties.
+    </p>
+    <h2 class="text-xl font-bold text-white pt-4">Data Deletion &amp; Contact</h2>
+    <p>
+      You may request export or deletion of your account and collection data at any time via our <a href="/contact" class="text-orange-400 underline">support form</a>.
+    </p>
+  </article>
+</BaseLayout>

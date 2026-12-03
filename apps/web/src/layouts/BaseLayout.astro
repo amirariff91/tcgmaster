@@ -1,0 +1,94 @@
+---
+import '../styles/globals.css';
+import { Header } from '../components/layout/Header';
+import Footer from '../components/layout/Footer.astro';
+
+export interface Props {
+  title?: string;
+  description?: string;
+  canonical?: string;
+  ogImage?: string;
+  noindex?: boolean;
+}
+
+const {
+  title = 'TCGMaster - TCG Price Intelligence & Collection Management',
+  description = 'Search card prices, compare graded comps where source-backed data exists, and manage Pokémon, One Piece, Dragon Ball, Riftbound, and Monsta Galaxy collection values.',
+  canonical,
+  ogImage = 'https://tcgmaster.com/hero-bg.webp',
+  noindex = false,
+} = Astro.props;
+
+const fullTitle = title.includes('TCGMaster') ? title : `${title} | TCGMaster`;
+const canonicalUrl = canonical || new URL(Astro.url.pathname, 'https://tcgmaster.com').toString();
+const gtmId = import.meta.env.PUBLIC_GTM_ID || process.env.PUBLIC_GTM_ID || process.env.NEXT_PUBLIC_GTM_ID || '';
+const gscVerification = import.meta.env.PUBLIC_GSC_VERIFICATION || process.env.PUBLIC_GSC_VERIFICATION || process.env.NEXT_PUBLIC_GSC_VERIFICATION || '';
+const initialUser = Astro.locals.user;
+const currentPath = Astro.url.pathname;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+
+    {gscVerification && <meta name="google-site-verification" content={gscVerification} />}
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:site_name" content="TCGMaster" />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImage} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Newsreader:ital,wght@0,400;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+
+    {gtmId && (
+      <script is:inline define:vars={{ gtmId }}>
+        (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+        new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+        j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+        'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+        })(window,document,'script','dataLayer',gtmId);
+      </script>
+    )}
+    <slot name="head" />
+  </head>
+  <body class="font-sans antialiased bg-[#060c18] text-zinc-100" style="--font-inter:'Inter';--font-newsreader:'Newsreader';">
+    {gtmId && (
+      <noscript>
+        <iframe
+          src={`https://www.googletagmanager.com/ns.html?id=${gtmId}`}
+          height="0"
+          width="0"
+          style="display:none;visibility:hidden"
+        />
+      </noscript>
+    )}
+    <div class="flex min-h-screen flex-col">
+      <Header client:load initialUser={initialUser} currentPath={currentPath} />
+      <main class="flex-1">
+        <slot />
+      </main>
+      <Footer />
+    </div>
+  </body>
+</html>

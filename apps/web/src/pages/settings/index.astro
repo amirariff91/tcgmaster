@@ -1,0 +1,54 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { CurrencyToggle } from '../../components/ui/CurrencyToggle';
+import { setPrivateHeaders } from '../../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+const user = Astro.locals.user!;
+const isAdmin = Astro.locals.isAdmin;
+---
+
+<BaseLayout title="Account Settings" noindex={true}>
+  <section class="container max-w-3xl pt-28 pb-20 space-y-6">
+    <div class="border-b border-white/10 pb-5">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Account</p>
+      <h1 class="text-3xl font-black text-white mt-1">Settings</h1>
+    </div>
+
+    <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-6 space-y-4">
+      <h2 class="text-base font-bold text-white">Profile</h2>
+      <div class="grid sm:grid-cols-2 gap-4 text-sm">
+        <div>
+          <p class="text-xs text-zinc-500">Display Name</p>
+          <p class="font-semibold text-white mt-0.5">{user.name}</p>
+        </div>
+        <div>
+          <p class="text-xs text-zinc-500">Email</p>
+          <p class="font-semibold text-white mt-0.5">{user.email}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-6 flex items-center justify-between gap-4">
+      <div>
+        <h2 class="text-base font-bold text-white">Display Currency</h2>
+        <p class="text-xs text-zinc-400 mt-0.5">Synced across all pages via local storage &amp; live exchange rates.</p>
+      </div>
+      <CurrencyToggle client:load />
+    </div>
+
+    {isAdmin && (
+      <div class="rounded-2xl border border-orange-500/30 bg-orange-500/10 p-6 space-y-3">
+        <h2 class="text-base font-bold text-orange-300">Curator &amp; Ops Tools</h2>
+        <div class="flex flex-wrap gap-3">
+          <a href="/settings/sources" class="rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white">
+            Manage Card Sources
+          </a>
+          <a href="/admin/health" class="rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-xs font-bold text-white">
+            Scraper &amp; DB Health
+          </a>
+        </div>
+      </div>
+    )}
+  </section>
+</BaseLayout>

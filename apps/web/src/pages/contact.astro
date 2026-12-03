@@ -1,0 +1,18 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { ContactForm } from '../components/ContactForm';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 86400, swr: 604800 });
+---
+
+<BaseLayout title="Contact & Support" description="Contact the TCGMaster team for data corrections, partnership inquiries, or account help.">
+  <section class="container max-w-2xl pt-32 pb-24 space-y-6">
+    <div class="space-y-2">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Support</p>
+      <h1 class="text-4xl font-black text-white">Contact TCGMaster</h1>
+      <p class="text-zinc-400">Have a pricing correction, dataset question, or feedback? Send us a note.</p>
+    </div>
+    <ContactForm client:load />
+  </section>
+</BaseLayout>

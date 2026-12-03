@@ -1,0 +1,59 @@
+---
+import { getTopArtistsByGame, type ArtistSummary } from '@tcgmaster/shared';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 3600, swr: 86400 });
+
+let artistsByGame: Record<string, ArtistSummary[]> = {};
+try {
+  artistsByGame = await getTopArtistsByGame();
+} catch (err) {
+  console.error('[artists/index] error:', err);
+}
+---
+
+<BaseLayout
+  title="TCG Illustrators & Card Artists Directory"
+  description="Discover iconic Pokémon, One Piece, Dragon Ball, and Riftbound TCG illustrators and browse every card they illustrated with live prices."
+>
+  <section class="container pt-28 pb-20 space-y-12">
+    <div class="space-y-2 border-b border-white/10 pb-6">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Illustrator Index</p>
+      <h1 class="text-3xl md:text-5xl font-black text-white">TCG Artists</h1>
+      <p class="text-sm text-zinc-400">Browse artists across all active TCGs and track market prices of their signature works.</p>
+    </div>
+
+    {Object.entries(artistsByGame).map(([, list]) => {
+      if (list.length === 0) return null;
+      return (
+        <div class="space-y-4">
+          <h2 class="text-2xl font-black text-white">{list[0].gameName}</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+            {list.map((artist) => (
+              <a
+                href={`/artists/${artist.slug}`}
+                class="group rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 p-4 flex flex-col justify-between gap-3 transition-all hover:-translate-y-0.5"
+              >
+                <div class="flex items-center gap-3">
+                  <div class="w-10 h-10 rounded-full bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-xs font-black text-orange-300 overflow-hidden shrink-0">
+                    {artist.photoUrl ? (
+                      <img src={artist.photoUrl} alt={artist.artist} loading="lazy" class="w-full h-full object-cover" />
+                    ) : (
+                      artist.artist.slice(0, 2).toUpperCase()
+                    )}
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-sm font-bold text-white truncate group-hover:text-orange-300">{artist.artist}</p>
+                    {artist.japaneseName && <p class="text-[11px] text-zinc-500 truncate">{artist.japaneseName}</p>}
+                  </div>
+                </div>
+                <p class="text-xs text-zinc-400 font-mono">{artist.cardCount} cards</p>
+              </a>
+            ))}
+          </div>
+        </div>
+      );
+    })}
+  </section>
+</BaseLayout>

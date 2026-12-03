@@ -1,0 +1,377 @@
+---
+import {
+  CACHE_KEYS,
+  cachedFetch,
+  calculatePriceChange24h,
+  cdnImageUrl,
+  dbQuery,
+  formatDisplayNumber,
+  formatPriceChange,
+  formatRelativeTime,
+  formatSourceName,
+  latestRecordedAt,
+  priceKindLabel,
+  resolveSourceUrl,
+  slugifyArtist,
+  splitCardName,
+  type CurrentSourcePrice,
+  type GradedPrices,
+  type PriceKind,
+} from '@tcgmaster/shared';
+import BaseLayout from '../../../../layouts/BaseLayout.astro';
+import { FormattedPrice } from '../../../../components/ui/FormattedPrice';
+import { PriceHistoryChart, type HistoryPoint } from '../../../../components/charts/PriceHistoryChart';
+import { CardActions } from '../../../../components/card/CardActions';
+import { setCatalogCacheHeaders } from '../../../../lib/cache-headers';
+
+const gameSlug = (Astro.params.game || '').trim().toLowerCase();
+const setSlug = (Astro.params.set || '').trim();
+const cardSlug = (Astro.params.card || '').trim();
+
+interface CardDetailPayload {
+  id: string;
+  name: string;
+  slug: string;
+  number: string;
+  rarity: string | null;
+  artist: string | null;
+  description: string | null;
+  image_url: string | null;
+  local_image_url: string | null;
+  tcg_player_id: string | null;
+  set_id: string;
+  set_name: string;
+  set_slug: string;
+  set_card_count: number | null;
+  game_name: string;
+  game_slug: string;
+  source_prices: Record<string, CurrentSourcePrice>;
+  graded_prices: GradedPrices;
+  headline_cents: number | null;
+  headline_source: string | null;
+  headline_kind: PriceKind | null;
+  computed_at: string | null;
+  mappings: Array<{ source: string; external_url: string | null }>;
+  history: HistoryPoint[];
+  related: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    number: string;
+    image_url: string | null;
+    local_image_url: string | null;
+    headline_cents: number | null;
+  }>;
+}
+
+let card: CardDetailPayload | null = null;
+
+try {
+  // Single cached query + bounded 365-day / 600-row history (fixes broken revalidate=0 & double query!)
+  card = await cachedFetch(CACHE_KEYS.card(`${gameSlug}/${setSlug}/${cardSlug}`), 3600, async () => {
+    const rows = await dbQuery<{
+      id: string;
+      name: string;
+      slug: string;
+      number: string;
+      rarity: string | null;
+      artist: string | null;
+      description: string | null;
+      image_url: string | null;
+      local_image_url: string | null;
+      tcg_player_id: string | null;
+      set_id: string;
+      set_name: string;
+      set_slug: string;
+      set_card_count: number | null;
+      game_name: string;
+      game_slug: string;
+      source_prices: Record<string, CurrentSourcePrice> | null;
+      graded_prices: GradedPrices | null;
+      headline_cents: number | null;
+      headline_source: string | null;
+      headline_kind: PriceKind | null;
+      computed_at: string | null;
+    }>(
+      `
+        SELECT
+          c.id, c.name, c.slug, c.number, c.rarity, c.artist, c.description,
+          c.image_url, c.local_image_url, c.tcg_player_id, c.set_id,
+          s.name AS set_name, s.slug AS set_slug, s.card_count AS set_card_count,
+          g.display_name AS game_name, g.slug AS game_slug,
+          cpc.source_prices, cpc.graded_prices, cpc.headline_cents,
+          cpc.headline_source, cpc.headline_kind, cpc.computed_at::text AS computed_at
+        FROM cards c
+        JOIN sets s ON s.id = c.set_id
+        JOIN games g ON g.id = s.game_id
+        LEFT JOIN card_price_current cpc ON cpc.card_id = c.id
+        WHERE g.slug = $1 AND s.slug = $2 AND c.slug = $3
+        LIMIT 1
+      `,
+      [gameSlug, setSlug, cardSlug],
+    );
+
+    const row = rows[0];
+    if (!row) return null;
+
+    const [mappings, historyRows, related] = await Promise.all([
+      dbQuery<{ source: string; external_url: string | null }>(
+        `SELECT source::text AS source, external_url FROM card_source_mapping WHERE card_id = $1 AND confidence <> 'rejected'`,
+        [row.id],
+      ),
+      dbQuery<{ recorded_at: string; price: number; source: string; grade: string }>(
+        `
+          SELECT recorded_at::text AS recorded_at, price::float8 AS price, source::text AS source, grade
+          FROM price_history
+          WHERE card_id = $1
+            AND recorded_at >= NOW() - INTERVAL '365 days'
+            AND price > 0
+          ORDER BY recorded_at DESC
+          LIMIT 600
+        `,
+        [row.id],
+      ),
+      dbQuery<{
+        id: string;
+        name: string;
+        slug: string;
+        number: string;
+        image_url: string | null;
+        local_image_url: string | null;
+        headline_cents: number | null;
+      }>(
+        `
+          SELECT c.id, c.name, c.slug, c.number, c.image_url, c.local_image_url, cpc.headline_cents
+          FROM cards c
+          LEFT JOIN card_price_current cpc ON cpc.card_id = c.id
+          WHERE c.set_id = $1 AND c.id <> $2
+          ORDER BY cpc.headline_cents DESC NULLS LAST
+          LIMIT 6
+        `,
+        [row.set_id, row.id],
+      ),
+    ]);
+
+    return {
+      ...row,
+      source_prices: row.source_prices || {},
+      graded_prices: row.graded_prices || {},
+      mappings,
+      history: historyRows.map((h) => ({
+        date: h.recorded_at,
+        price: h.price,
+        source: h.source,
+        grade: h.grade,
+      })),
+      related,
+    };
+  });
+} catch (err) {
+  console.error(`[${gameSlug}/${setSlug}/${cardSlug}] DB error:`, err);
+}
+
+if (!card) {
+  Astro.response.status = 404;
+} else {
+  // Event-driven Cloudflare edge cache: 24h edge TTL, purged on price update via /api/revalidate/card
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 86400, swr: 604800 });
+}
+
+const headlineUsd = card?.headline_cents && card.headline_cents > 0 ? card.headline_cents / 100 : null;
+const change24h = card ? calculatePriceChange24h(card.history.map((h) => ({ ...h, recorded_at: h.date }))) : null;
+const displayNumber = card ? formatDisplayNumber(card.game_slug, card.number, card.set_card_count ?? undefined) : '';
+const nameParts = card ? splitCardName(card.name) : { baseName: '', variantInfo: null };
+const imageSrc = card ? cdnImageUrl(card.local_image_url || card.image_url, 640) : '';
+const mappingUrlBySource = new Map((card?.mappings || []).map((m) => [m.source.toLowerCase(), m.external_url]));
+const comparedSources = card
+  ? Object.entries(card.source_prices)
+      .filter(([, p]) => p && typeof p.usd === 'number' && p.usd > 0)
+      .map(([source, p]) => ({
+        source,
+        label: formatSourceName(source),
+        kind: priceKindLabel(p.kind),
+        usd: p.usd,
+        recordedAt: p.recorded_at,
+        href: resolveSourceUrl(source, mappingUrlBySource.get(source.toLowerCase()), {
+          id: card!.id,
+          name: card!.name,
+          number: card!.number,
+          slug: card!.slug,
+          gameSlug: card!.game_slug,
+          tcgPlayerId: card!.tcg_player_id,
+        }),
+      }))
+  : [];
+
+const gradedEntries = card
+  ? Object.entries(card.graded_prices)
+      .filter(([, g]) => g && typeof g.average === 'number' && g.average > 0)
+      .sort((a, b) => b[1].average - a[1].average)
+  : [];
+
+const availableGrades = card
+  ? [...new Set(['raw', ...card.history.map((h) => h.grade)])]
+  : ['raw'];
+const lastUpdated = card ? latestRecordedAt(card.source_prices) || card.computed_at : null;
+---
+
+<BaseLayout
+  title={card ? `${card.name} #${displayNumber} (${card.set_name}) Price Guide` : 'Card Not Found'}
+  description={card ? `Live raw and graded market prices for ${card.name} #${displayNumber} from ${card.set_name} (${card.game_name}).` : 'Card not found.'}
+  ogImage={imageSrc || undefined}
+>
+  {!card ? (
+    <section class="container pt-32 pb-24 text-center space-y-4">
+      <h1 class="text-3xl font-black text-white">Card Not Found</h1>
+      <a href="/search" class="inline-block rounded-full bg-orange-500 px-6 py-2.5 text-sm font-bold text-white">Search Catalog</a>
+    </section>
+  ) : (
+    <article class="container pt-28 pb-20 space-y-12">
+      <nav class="text-xs text-zinc-400 flex flex-wrap items-center gap-2">
+        <a href="/" class="hover:text-white">Home</a>
+        <span>/</span>
+        <a href={`/${card.game_slug}`} class="hover:text-white">{card.game_name}</a>
+        <span>/</span>
+        <a href={`/${card.game_slug}/${card.set_slug}`} class="hover:text-white">{card.set_name}</a>
+        <span>/</span>
+        <span class="text-zinc-200">{card.name}</span>
+      </nav>
+
+      <div class="grid gap-8 lg:grid-cols-[340px_1fr] items-start">
+        <div class="rounded-3xl border border-white/10 bg-[#0b1329] p-4 shadow-2xl">
+          <div class="aspect-[63/88] rounded-2xl overflow-hidden bg-black/40">
+            {imageSrc ? (
+              <img src={imageSrc} alt={card.name} fetchpriority="high" decoding="async" class="w-full h-full object-contain" />
+            ) : (
+              <div class="w-full h-full flex items-center justify-center text-zinc-500 text-sm p-6 text-center">{card.name}</div>
+            )}
+          </div>
+        </div>
+
+        <div class="space-y-6">
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-200 font-bold">#{displayNumber}</span>
+              {card.rarity && <span class="px-2.5 py-0.5 rounded-full bg-orange-500/15 text-orange-300 font-semibold">{card.rarity}</span>}
+              {nameParts.variantInfo && (
+                <span class="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-semibold">{nameParts.variantInfo}</span>
+              )}
+            </div>
+            <h1 class="text-3xl md:text-4xl font-black text-white">{nameParts.baseName}</h1>
+            <p class="text-sm text-zinc-400">
+              {card.set_name}
+              {card.artist && (
+                <>
+                  {' · Illustrated by '}
+                  <a href={`/artists/${slugifyArtist(card.artist)}`} class="text-orange-400 hover:underline">
+                    {card.artist}
+                  </a>
+                </>
+              )}
+            </p>
+          </div>
+
+          <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Headline Raw {card.headline_kind ? `(${priceKindLabel(card.headline_kind)})` : ''}
+              </p>
+              <div class="mt-1 flex items-baseline gap-3">
+                <FormattedPrice client:load usd={headlineUsd} className="text-4xl font-black font-mono text-emerald-400" fallback="Coming Soon" />
+                {change24h !== null && (
+                  <span class={`text-xs font-bold px-2 py-0.5 rounded-full ${change24h >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300'}`}>
+                    {formatPriceChange(change24h)} (24h)
+                  </span>
+                )}
+              </div>
+              {card.headline_source && (
+                <p class="text-xs text-zinc-500 mt-1">
+                  Source: {formatSourceName(card.headline_source)}
+                  {lastUpdated ? ` · Updated ${formatRelativeTime(lastUpdated)}` : ''}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <CardActions client:load cardId={card.id} cardName={card.name} isSignedIn={Boolean(Astro.locals.user)} />
+
+          {comparedSources.length > 0 && (
+            <div class="space-y-3">
+              <h2 class="text-sm font-bold uppercase tracking-wider text-zinc-400">Verified Compared Sources</h2>
+              <div class="grid sm:grid-cols-2 gap-3">
+                {comparedSources.map((src) => (
+                  <a
+                    href={src.href || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="flex items-center justify-between rounded-xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 px-4 py-3 transition-all"
+                  >
+                    <div>
+                      <p class="text-sm font-bold text-white">{src.label} ↗</p>
+                      <p class="text-[11px] text-zinc-500">{src.kind}</p>
+                    </div>
+                    <FormattedPrice client:visible usd={src.usd} className="font-mono font-bold text-zinc-100" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {gradedEntries.length > 0 && (
+            <div class="space-y-3">
+              <h2 class="text-sm font-bold uppercase tracking-wider text-zinc-400">Graded Market Comps</h2>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {gradedEntries.map(([grade, info]) => (
+                  <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
+                    <p class="text-[11px] font-bold uppercase text-orange-400">{grade}</p>
+                    <FormattedPrice client:visible usd={info.average} className="mt-1 block font-mono text-base font-black text-white" />
+                    <p class="text-[10px] text-zinc-500 mt-0.5">{Object.keys(info.sources).map(formatSourceName).join(', ')}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <section class="space-y-3">
+        <h2 class="text-lg font-bold text-white">Price History</h2>
+        <PriceHistoryChart client:visible history={card.history} availableGrades={availableGrades} />
+      </section>
+
+      {card.related.length > 0 && (
+        <section class="space-y-4">
+          <h2 class="text-lg font-bold text-white">Top Cards in {card.set_name}</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+            {card.related.map((rel) => (
+              <a
+                href={`/${card!.game_slug}/${card!.set_slug}/${rel.slug}`}
+                class="group rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 overflow-hidden transition-all"
+              >
+                <div class="aspect-[63/88] bg-black/40">
+                  {(rel.local_image_url || rel.image_url) && (
+                    <img
+                      src={cdnImageUrl(rel.local_image_url || rel.image_url, 320)}
+                      alt={rel.name}
+                      loading="lazy"
+                      decoding="async"
+                      class="w-full h-full object-cover"
+                    />
+                  )}
+                </div>
+                <div class="p-2.5">
+                  <p class="text-xs font-bold text-white truncate group-hover:text-orange-300">{rel.name}</p>
+                  <FormattedPrice
+                    client:visible
+                    usd={rel.headline_cents && rel.headline_cents > 0 ? rel.headline_cents / 100 : null}
+                    className="text-xs font-mono font-bold text-emerald-400"
+                  />
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  )}
+</BaseLayout>

@@ -1,0 +1,105 @@
+---
+import {
+  cdnImageUrl,
+  formatDisplayNumber,
+  getArtistProfile,
+  getCardsByArtist,
+  resolveArtistFromSlug,
+  type ArtistCardItem,
+  type ArtistProfile,
+} from '@tcgmaster/shared';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { FormattedPrice } from '../../components/ui/FormattedPrice';
+import { setCatalogCacheHeaders } from '../../lib/cache-headers';
+
+const slug = (Astro.params.slug || '').trim().toLowerCase();
+
+let profile: ArtistProfile | null = null;
+let cards: ArtistCardItem[] = [];
+
+try {
+  const artistName = await resolveArtistFromSlug(slug);
+  if (artistName) {
+    [profile, cards] = await Promise.all([
+      getArtistProfile(artistName, slug),
+      getCardsByArtist(artistName),
+    ]);
+  }
+} catch (err) {
+  console.error(`[artists/${slug}] error:`, err);
+}
+
+if (!profile) {
+  Astro.response.status = 404;
+} else {
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 3600, swr: 86400 });
+}
+---
+
+<BaseLayout
+  title={profile ? `${profile.name} — TCG Card Gallery & Prices` : 'Artist Not Found'}
+  description={profile ? `${profile.name} illustrated ${cards.length} indexed TCG cards. ${profile.bio.slice(0, 140)}` : 'Artist not found.'}
+>
+  {!profile ? (
+    <section class="container pt-32 pb-24 text-center space-y-4">
+      <h1 class="text-3xl font-black text-white">Artist Not Found</h1>
+      <a href="/artists" class="inline-block rounded-full bg-orange-500 px-6 py-2.5 text-sm font-bold text-white">Browse Artists</a>
+    </section>
+  ) : (
+    <section class="container pt-28 pb-20 space-y-10">
+      <div class="flex flex-col md:flex-row gap-6 items-start border-b border-white/10 pb-8">
+        <div class="w-20 h-20 rounded-2xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-2xl font-black text-orange-300 overflow-hidden shrink-0">
+          {profile.photoUrl ? (
+            <img src={profile.photoUrl} alt={profile.name} class="w-full h-full object-cover" />
+          ) : (
+            profile.name.slice(0, 2).toUpperCase()
+          )}
+        </div>
+        <div class="space-y-2 max-w-3xl">
+          <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+            <a href="/artists" class="hover:text-white">Artists</a>
+            <span>/</span>
+            <span class="text-orange-400 font-bold">{profile.role || 'TCG Illustrator'}</span>
+            {profile.country && <span>&middot; {profile.country}</span>}
+          </div>
+          <h1 class="text-3xl md:text-4xl font-black text-white">
+            {profile.name}
+            {profile.japaneseName && <span class="ml-3 text-lg font-medium text-zinc-400">{profile.japaneseName}</span>}
+          </h1>
+          <p class="text-sm text-zinc-300 leading-relaxed">{profile.bio}</p>
+          <p class="text-xs text-zinc-500 font-mono">{cards.length} indexed cards</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+        {cards.map((card) => (
+          <a
+            href={`/${card.gameSlug}/${card.setSlug}/${card.slug}`}
+            class="group rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 overflow-hidden flex flex-col transition-all hover:-translate-y-1"
+          >
+            <div class="aspect-[63/88] bg-black/40">
+              {card.imageUrl && (
+                <img
+                  src={cdnImageUrl(card.imageUrl, 320)}
+                  alt={card.name}
+                  loading="lazy"
+                  decoding="async"
+                  class="w-full h-full object-cover"
+                />
+              )}
+            </div>
+            <div class="p-3 space-y-1 flex-1 flex flex-col justify-between">
+              <div>
+                <p class="text-xs font-bold text-white line-clamp-2 group-hover:text-orange-300">{card.name}</p>
+                <p class="text-[11px] text-zinc-400 truncate mt-0.5">
+                  {card.setName} &middot; #{formatDisplayNumber(card.gameSlug, card.number)}
+                </p>
+              </div>
+              <FormattedPrice client:visible usd={card.priceUsd} className="text-sm font-black font-mono text-emerald-400 pt-1" />
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+</BaseLayout>

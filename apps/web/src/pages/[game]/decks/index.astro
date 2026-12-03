@@ -1,0 +1,102 @@
+---
+import { cachedFetch, cdnImageUrl, dbQuery, formatDate } from '@tcgmaster/shared';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../../../lib/cache-headers';
+
+const gameSlug = (Astro.params.game || '').trim().toLowerCase();
+
+interface DeckRow {
+  id: string;
+  player_name: string | null;
+  placement: string | null;
+  tournament_name: string;
+  tournament_date: string | null;
+  leader_id: string | null;
+  leader_name: string | null;
+  leader_image: string | null;
+}
+
+let gameName = '';
+let decks: DeckRow[] = [];
+
+try {
+  const res = await cachedFetch(`game:decks:v2:${gameSlug}`, 300, async () => {
+    const games = await dbQuery<{ id: string; display_name: string }>(
+      `SELECT id, display_name FROM games WHERE slug = $1 LIMIT 1`,
+      [gameSlug],
+    );
+    if (!games[0]) return null;
+
+    const rows = await dbQuery<DeckRow>(
+      `
+        SELECT
+          d.id, d.player_name, d.placement,
+          t.name AS tournament_name, t.date::text AS tournament_date,
+          c.id AS leader_id, c.name AS leader_name,
+          COALESCE(c.local_image_url, c.image_url) AS leader_image
+        FROM decks d
+        JOIN tournaments t ON t.id = d.tournament_id
+        LEFT JOIN cards c ON c.id = d.leader_card_id
+        WHERE t.game_id = $1
+        ORDER BY t.date DESC NULLS LAST, d.id DESC
+        LIMIT 60
+      `,
+      [games[0].id],
+    );
+    return { gameName: games[0].display_name, decks: rows };
+  });
+
+  if (res) {
+    gameName = res.gameName;
+    decks = res.decks;
+  }
+} catch (err) {
+  console.error(`[${gameSlug}/decks] DB error:`, err);
+}
+
+if (!gameName) {
+  Astro.response.status = 404;
+} else {
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 300, swr: 1800 });
+}
+---
+
+<BaseLayout title={gameName ? `${gameName} Tournament Decks` : 'Decks Not Found'}>
+  {!gameName ? (
+    <section class="container pt-32 pb-24 text-center">
+      <h1 class="text-3xl font-black text-white">Game Not Found</h1>
+    </section>
+  ) : (
+    <section class="container pt-28 pb-20 space-y-8">
+      <div class="space-y-2 border-b border-white/10 pb-6">
+        <nav class="text-xs text-zinc-400 flex items-center gap-2">
+          <a href="/decks" class="hover:text-white">Decks</a>
+          <span>/</span>
+          <span class="text-zinc-200">{gameName}</span>
+        </nav>
+        <h1 class="text-3xl md:text-4xl font-black text-white">{gameName} Winning Decks</h1>
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {decks.map((d) => (
+          <a
+            href={`/${gameSlug}/decks/${d.id}`}
+            class="group rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 p-4 flex gap-3.5 items-center transition-all"
+          >
+            <div class="w-14 h-20 rounded-lg overflow-hidden bg-black/40 shrink-0">
+              {d.leader_image && (
+                <img src={cdnImageUrl(d.leader_image, 160)} alt={d.leader_name || ''} loading="lazy" decoding="async" class="w-full h-full object-cover" />
+              )}
+            </div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <span class="text-[10px] font-black uppercase text-amber-400">{d.placement || 'Top Cut'}</span>
+              <h2 class="text-sm font-bold text-white truncate group-hover:text-orange-300">{d.leader_name || 'Decklist'}</h2>
+              <p class="text-xs text-zinc-400 truncate">{d.player_name || 'Player'} &middot; {d.tournament_name}</p>
+              {d.tournament_date && <p class="text-[11px] text-zinc-500">{formatDate(d.tournament_date)}</p>}
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+</BaseLayout>

@@ -1,0 +1,69 @@
+---
+import { cdnImageUrl } from '@tcgmaster/shared';
+
+export interface MarqueeCard {
+  id: string;
+  name: string;
+  image_url: string | null;
+  local_image_url?: string | null;
+}
+
+export interface Props {
+  cards: MarqueeCard[];
+}
+
+const { cards } = Astro.props;
+const chunkSize = Math.max(1, Math.floor(cards.length / 3));
+const fillRow = (slice: MarqueeCard[]) => {
+  if (slice.length === 0) return [];
+  const res = [...slice];
+  while (res.length < 18) res.push(...slice);
+  return res.slice(0, 18);
+};
+
+const row1 = fillRow(cards.slice(0, chunkSize));
+const row2 = fillRow(cards.slice(chunkSize, chunkSize * 2));
+const row3 = fillRow(cards.slice(chunkSize * 2));
+const rows = [
+  { items: row1, dir: 'animate-marquee-left', mobileHidden: false },
+  { items: row2, dir: 'animate-marquee-right', mobileHidden: false },
+  { items: row3, dir: 'animate-marquee-left', mobileHidden: true },
+];
+---
+
+{cards.length > 0 && (
+  <div class="relative w-screen left-1/2 -translate-x-1/2 overflow-hidden py-20 sm:py-32 bg-[#060c18] min-h-[400px] sm:min-h-[620px] flex items-center justify-center">
+    <div class="absolute top-0 left-0 w-[15vw] h-full bg-gradient-to-r from-[#060c18] via-[#060c18]/80 to-transparent z-20 pointer-events-none" />
+    <div class="absolute top-0 right-0 w-[15vw] h-full bg-gradient-to-l from-[#060c18] via-[#060c18]/80 to-transparent z-20 pointer-events-none" />
+
+    <div class="relative w-full flex flex-col items-center justify-center -rotate-[8deg] scale-[1.15]">
+      {rows.map((row) => (
+        <div class:list={['flex w-full mb-4 md:mb-6 overflow-visible', row.mobileHidden && 'hidden sm:flex']}>
+          <div class={`flex w-max gap-4 md:gap-6 pr-4 md:pr-6 ${row.dir}`}>
+            {[0, 1].map((dup) => (
+              <div class="flex gap-4 md:gap-6">
+                {row.items.map((card) => {
+                  const src = cdnImageUrl(card.local_image_url || card.image_url, 320) || '/favicon.svg';
+                  return (
+                    <div
+                      class="relative w-[130px] h-[180px] sm:w-[165px] sm:h-[230px] shrink-0 rounded-xl overflow-hidden shadow-xl bg-[#0b1329] border border-white/10 transition-transform duration-300 hover:scale-110 hover:z-30"
+                      aria-hidden={dup === 1 ? 'true' : undefined}
+                    >
+                      <img
+                        src={src}
+                        alt={dup === 0 ? card.name : ''}
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+)}

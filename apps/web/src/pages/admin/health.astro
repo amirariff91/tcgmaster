@@ -1,0 +1,169 @@
+---
+import { dbQuery, formatRelativeTime } from '@tcgmaster/shared';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { setPrivateHeaders } from '../../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+
+interface HealthSummary {
+  totalCards: number;
+  pricedCards: number;
+  fresh24h: number;
+  quarantined24h: number;
+  openReports: number;
+  perGame: Array<{
+    game: string;
+    total: number;
+    priced: number;
+    fresh_24h: number;
+    last_fetch: string | null;
+  }>;
+  quarantineByReason: Array<{ reason: string; cnt: number }>;
+}
+
+let health: HealthSummary | null = null;
+try {
+  // Always evaluates NOW() - INTERVAL '24 hours' dynamically per request (fixes frozen module constant!)
+  const [totalsRows, perGame, quarantineByReason] = await Promise.all([
+    dbQuery<{
+      total_cards: number;
+      priced_cards: number;
+      fresh_24h: number;
+      quarantined_24h: number;
+      open_reports: number;
+    }>(`
+      SELECT
+        (SELECT COUNT(*)::int FROM cards) AS total_cards,
+        (SELECT COUNT(*)::int FROM card_price_current WHERE headline_cents > 0) AS priced_cards,
+        (SELECT COUNT(*)::int FROM card_price_current WHERE computed_at >= NOW() - INTERVAL '24 hours') AS fresh_24h,
+        (SELECT COUNT(*)::int FROM price_quarantine WHERE observed_at >= NOW() - INTERVAL '24 hours') AS quarantined_24h,
+        (SELECT COUNT(*)::int FROM card_accuracy_reports WHERE status = 'pending') AS open_reports
+    `),
+    dbQuery<HealthSummary['perGame'][number]>(`
+      SELECT
+        g.display_name AS game,
+        COUNT(c.id)::int AS total,
+        COUNT(cpc.card_id) FILTER (WHERE cpc.headline_cents > 0)::int AS priced,
+        COUNT(cpc.card_id) FILTER (WHERE cpc.computed_at >= NOW() - INTERVAL '24 hours')::int AS fresh_24h,
+        MAX(cpc.computed_at)::text AS last_fetch
+      FROM games g
+      JOIN sets s ON s.game_id = g.id
+      JOIN cards c ON c.set_id = s.id
+      LEFT JOIN card_price_current cpc ON cpc.card_id = c.id
+      WHERE g.is_active = true
+      GROUP BY g.id, g.display_name
+      ORDER BY total DESC
+    `),
+    dbQuery<{ reason: string; cnt: number }>(`
+      SELECT reason, COUNT(*)::int AS cnt
+      FROM price_quarantine
+      WHERE observed_at >= NOW() - INTERVAL '7 days'
+      GROUP BY reason
+      ORDER BY cnt DESC
+      LIMIT 12
+    `),
+  ]);
+
+  const t = totalsRows[0];
+  health = {
+    totalCards: t?.total_cards ?? 0,
+    pricedCards: t?.priced_cards ?? 0,
+    fresh24h: t?.fresh_24h ?? 0,
+    quarantined24h: t?.quarantined_24h ?? 0,
+    openReports: t?.open_reports ?? 0,
+    perGame,
+    quarantineByReason,
+  };
+} catch (err) {
+  console.error('[admin/health] DB error:', err);
+}
+---
+
+<BaseLayout title="System & Scraper Health" noindex={true}>
+  <section class="container pt-28 pb-20 space-y-8">
+    <div class="flex items-end justify-between border-b border-white/10 pb-5">
+      <div>
+        <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Operations</p>
+        <h1 class="text-3xl font-black text-white mt-1">Pipeline &amp; Database Health</h1>
+      </div>
+      <a href="/admin/health" class="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold text-white hover:bg-white/10">
+        Refresh
+      </a>
+    </div>
+
+    {!health ? (
+      <div class="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-200">
+        Unable to query PostgreSQL health metrics. Check `DATABASE_URL`.
+      </div>
+    ) : (
+      <>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-4">
+            <p class="text-[11px] uppercase text-zinc-500 font-bold">Total Cards</p>
+            <p class="text-2xl font-black font-mono text-white mt-1">{health.totalCards.toLocaleString()}</p>
+          </div>
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-4">
+            <p class="text-[11px] uppercase text-zinc-500 font-bold">Priced</p>
+            <p class="text-2xl font-black font-mono text-emerald-400 mt-1">{health.pricedCards.toLocaleString()}</p>
+          </div>
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-4">
+            <p class="text-[11px] uppercase text-zinc-500 font-bold">Fresh (24h)</p>
+            <p class="text-2xl font-black font-mono text-cyan-400 mt-1">{health.fresh24h.toLocaleString()}</p>
+          </div>
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-4">
+            <p class="text-[11px] uppercase text-zinc-500 font-bold">Quarantined (24h)</p>
+            <p class="text-2xl font-black font-mono text-amber-400 mt-1">{health.quarantined24h.toLocaleString()}</p>
+          </div>
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-4">
+            <p class="text-[11px] uppercase text-zinc-500 font-bold">Open Reports</p>
+            <p class="text-2xl font-black font-mono text-orange-400 mt-1">{health.openReports.toLocaleString()}</p>
+          </div>
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-2">
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-5 space-y-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-zinc-400">Coverage by Game</h2>
+            <table class="w-full text-left text-xs">
+              <thead class="text-zinc-500 border-b border-white/10">
+                <tr>
+                  <th class="py-2">Game</th>
+                  <th class="py-2 text-right">Cards</th>
+                  <th class="py-2 text-right">Priced</th>
+                  <th class="py-2 text-right">24h Fresh</th>
+                  <th class="py-2 text-right">Last Update</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                {health.perGame.map((g) => (
+                  <tr>
+                    <td class="py-2.5 font-bold text-white">{g.game}</td>
+                    <td class="py-2.5 text-right font-mono">{g.total.toLocaleString()}</td>
+                    <td class="py-2.5 text-right font-mono text-emerald-400">{g.priced.toLocaleString()}</td>
+                    <td class="py-2.5 text-right font-mono text-cyan-400">{g.fresh_24h.toLocaleString()}</td>
+                    <td class="py-2.5 text-right text-zinc-400">{g.last_fetch ? formatRelativeTime(g.last_fetch) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="rounded-2xl border border-white/10 bg-[#0b1329]/80 p-5 space-y-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-zinc-400">Quarantine Breakdown (7d)</h2>
+            {health.quarantineByReason.length === 0 ? (
+              <p class="text-xs text-zinc-500">No quarantined observations in the past 7 days.</p>
+            ) : (
+              <div class="space-y-2">
+                {health.quarantineByReason.map((q) => (
+                  <div class="flex items-center justify-between text-xs border-b border-white/5 pb-2">
+                    <span class="font-mono text-zinc-200">{q.reason}</span>
+                    <span class="font-mono font-bold text-amber-400">{q.cnt.toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    )}
+  </section>
+</BaseLayout>

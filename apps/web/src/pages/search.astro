@@ -1,0 +1,71 @@
+---
+import { searchCards } from '@tcgmaster/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { SearchExplorer, type SearchCardItem } from '../components/search/SearchExplorer';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 180, swr: 900 });
+
+const q = (Astro.url.searchParams.get('q') || '').slice(0, 200);
+const game = Astro.url.searchParams.get('game') || 'all';
+const rawLang = Astro.url.searchParams.get('lang') || 'all';
+const lang = rawLang === 'en' || rawLang === 'ja' ? rawLang : 'all';
+const sort = Astro.url.searchParams.get('sort') || 'relevance';
+
+let initialResults: SearchCardItem[] = [];
+let totalCount = 0;
+let hasMore = false;
+
+try {
+  const res = await searchCards(q, {
+    page: 1,
+    pageSize: 24,
+    sort,
+    filters: {
+      game: game !== 'all' ? game : undefined,
+      lang,
+    },
+  });
+  initialResults = res.results.map((r) => ({
+    id: r.id,
+    name: r.name,
+    slug: r.slug,
+    path: r.path,
+    game: r.game,
+    setName: r.setName,
+    setSlug: r.setSlug,
+    number: r.number,
+    rarity: r.rarity,
+    imageUrl: r.imageUrl,
+    marketPrice: r.marketPrice,
+    psa10Price: r.psa10Price ?? null,
+  }));
+  totalCount = res.totalCount;
+  hasMore = res.hasMore;
+} catch (err) {
+  console.error('[search.astro] SSR initial search error:', err);
+}
+---
+
+<BaseLayout
+  title={q ? `Search: ${q}` : 'TCG Card Prices & Market Explorer'}
+  description="Search live raw and graded card prices across Pokémon, One Piece, Dragon Ball Fusion World, Riftbound, and Monsta Galaxy."
+>
+  <section class="container pt-28 pb-20 space-y-6">
+    <div>
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Price Explorer</p>
+      <h1 class="text-3xl md:text-4xl font-black text-white mt-1">Search TCG Market Prices</h1>
+    </div>
+
+    <SearchExplorer
+      client:load
+      initialQuery={q}
+      initialGame={game}
+      initialLang={lang}
+      initialSort={sort}
+      initialResults={initialResults}
+      initialTotalCount={totalCount}
+      initialHasMore={hasMore}
+    />
+  </section>
+</BaseLayout>

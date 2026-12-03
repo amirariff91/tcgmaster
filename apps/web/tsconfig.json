@@ -1,0 +1,16 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@tcgmaster/shared": ["../../packages/shared/src/index.ts"],
+      "@tcgmaster/shared/client": ["../../packages/shared/src/client.ts"],
+      "@tcgmaster/shared/*": ["../../packages/shared/src/*"]
+    }
+  },
+  "include": [".astro/types.d.ts", "src/**/*"],
+  "exclude": ["dist"]
+}

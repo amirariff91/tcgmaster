@@ -1,0 +1,46 @@
+---
+import { dbQuery } from '@tcgmaster/shared';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { SourcesCuratorTable, type CuratorCardRow } from '../../components/admin/SourcesCuratorTable';
+import { setPrivateHeaders } from '../../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+
+const q = (Astro.url.searchParams.get('q') || '').trim();
+
+let cards: CuratorCardRow[] = [];
+try {
+  cards = await dbQuery<CuratorCardRow>(
+    q
+      ? `SELECT id, name, number, slug, curation_status, pricecharting_url, snkrdunk_url, yuyutei_url, cardrush_url
+         FROM cards WHERE name ILIKE $1 OR number ILIKE $1 ORDER BY updated_at DESC NULLS LAST LIMIT 50`
+      : `SELECT id, name, number, slug, curation_status, pricecharting_url, snkrdunk_url, yuyutei_url, cardrush_url
+         FROM cards WHERE curation_status = 'pending' OR pricecharting_url IS NOT NULL ORDER BY updated_at DESC NULLS LAST LIMIT 50`,
+    q ? [`%${q}%`] : [],
+  );
+} catch (err) {
+  console.error('[settings/sources] error:', err);
+}
+---
+
+<BaseLayout title="Source Curation" noindex={true}>
+  <section class="container pt-28 pb-20 space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+      <div>
+        <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Curator</p>
+        <h1 class="text-3xl font-black text-white mt-1">Card Source Mappings</h1>
+      </div>
+      <form method="get" class="flex gap-2">
+        <input
+          name="q"
+          value={q}
+          placeholder="Search card or number..."
+          class="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white"
+        />
+        <button type="submit" class="rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white">Filter</button>
+      </form>
+    </div>
+
+    <SourcesCuratorTable client:load initialCards={cards} />
+  </section>
+</BaseLayout>

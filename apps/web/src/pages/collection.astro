@@ -1,0 +1,44 @@
+---
+import { dbQuery } from '@tcgmaster/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { CollectionManager } from '../components/collection/CollectionManager';
+import { setPrivateHeaders } from '../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+const user = Astro.locals.user!;
+
+let collections: Array<{
+  id: string;
+  name: string;
+  type: string;
+  items_count: number | null;
+  total_value: number | null;
+  total_cost_basis: number | null;
+}> = [];
+
+try {
+  collections = await dbQuery(
+    `
+      SELECT id, name, type, items_count,
+             total_value::float8 AS total_value,
+             total_cost_basis::float8 AS total_cost_basis
+      FROM collections
+      WHERE user_id = $1
+      ORDER BY created_at DESC
+    `,
+    [user.id],
+  );
+} catch (err) {
+  console.error('[collection.astro] error:', err);
+}
+---
+
+<BaseLayout title="My Collections" noindex={true}>
+  <section class="container pt-28 pb-20 space-y-6">
+    <div class="border-b border-white/10 pb-5">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Vault</p>
+      <h1 class="text-3xl font-black text-white mt-1">My Collections</h1>
+    </div>
+    <CollectionManager client:load initialCollections={collections} />
+  </section>
+</BaseLayout>

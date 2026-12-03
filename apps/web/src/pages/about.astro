@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 86400, swr: 604800 });
+---
+
+<BaseLayout
+  title="About TCGMaster"
+  description="How TCGMaster aggregates transparent, source-backed trading card pricing across Pokémon, One Piece, Dragon Ball Fusion World, Riftbound, and Monsta Galaxy."
+>
+  <section class="container max-w-3xl pt-32 pb-24 space-y-8">
+    <div class="space-y-4">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">About</p>
+      <h1 class="text-4xl md:text-5xl font-black tracking-tight text-white">
+        Transparent, Source-Backed TCG Pricing
+      </h1>
+      <p class="text-zinc-300 text-lg leading-relaxed">
+        TCGMaster tracks raw and graded market data across Pokémon, One Piece, Dragon Ball Fusion World, Riftbound, and Monsta Galaxy — linking every headline price directly to verifiable marketplace sources.
+      </p>
+    </div>
+
+    <div class="grid gap-6 md:grid-cols-2">
+      <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-2">
+        <h2 class="text-lg font-bold text-white">Multi-Source Verification</h2>
+        <p class="text-sm text-zinc-400 leading-relaxed">
+          We cross-reference TCGplayer, PriceCharting, Yuyu-tei, CardRush, SNKRDUNK, Alt, and Fanatics Collect with strict identity and outlier guards so variant cards never absorb base-card prices.
+        </p>
+      </div>
+      <div class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 space-y-2">
+        <h2 class="text-lg font-bold text-white">Append-Only Price History</h2>
+        <p class="text-sm text-zinc-400 leading-relaxed">
+          Every historical observation is preserved cleanly with audit quarantine separation, giving collectors accurate long-term price charts across raw, PSA, BGS, CGC, and ARS grades.
+        </p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

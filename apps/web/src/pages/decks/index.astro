@@ -1,0 +1,121 @@
+---
+import { CACHE_KEYS, CACHE_TTL, cachedFetch, cdnImageUrl, dbQuery } from '@tcgmaster/shared';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { setCatalogCacheHeaders } from '../../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 300, swr: 1800 });
+
+interface MetaLeaderRow {
+  game_slug: string;
+  game_name: string;
+  leader_id: string;
+  leader_name: string;
+  leader_slug: string;
+  leader_image: string | null;
+  deck_count: number;
+}
+
+let leadersByGame: Record<string, { gameName: string; leaders: MetaLeaderRow[] }> = {};
+
+try {
+  // Single SQL GROUP BY query (replaces downloading the entire `decks` table into Node.js!)
+  const rows = await cachedFetch(CACHE_KEYS.decksHub(), CACHE_TTL.decks, async () => {
+    return dbQuery<MetaLeaderRow>(`
+      WITH leader_counts AS (
+        SELECT
+          g.slug AS game_slug,
+          g.display_name AS game_name,
+          c.id AS leader_id,
+          c.name AS leader_name,
+          c.slug AS leader_slug,
+          COALESCE(c.local_image_url, c.image_url) AS leader_image,
+          COUNT(d.id)::int AS deck_count,
+          ROW_NUMBER() OVER (PARTITION BY g.id ORDER BY COUNT(d.id) DESC, c.name ASC) AS rn
+        FROM decks d
+        JOIN tournaments t ON t.id = d.tournament_id
+        JOIN games g ON g.id = t.game_id
+        JOIN cards c ON c.id = d.leader_card_id
+        WHERE g.is_active = true
+        GROUP BY g.id, g.slug, g.display_name, c.id, c.name, c.slug, c.local_image_url, c.image_url
+      )
+      SELECT game_slug, game_name, leader_id, leader_name, leader_slug, leader_image, deck_count
+      FROM leader_counts
+      WHERE rn <= 12
+      ORDER BY game_name ASC, deck_count DESC
+    `);
+  });
+
+  for (const row of rows) {
+    if (!leadersByGame[row.game_slug]) {
+      leadersByGame[row.game_slug] = { gameName: row.game_name, leaders: [] };
+    }
+    leadersByGame[row.game_slug].leaders.push(row);
+  }
+} catch (err) {
+  console.error('[decks/index] DB error:', err);
+}
+---
+
+<BaseLayout
+  title="Competitive TCG Decks & Meta Tiers"
+  description="Browse top tournament decklists, meta leader shares, and live deck build costs across One Piece, Pokémon, and Dragon Ball Fusion World."
+>
+  <section class="container pt-28 pb-20 space-y-12">
+    <div class="space-y-2 border-b border-white/10 pb-6">
+      <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Tournament Meta</p>
+      <h1 class="text-3xl md:text-5xl font-black text-white">Competitive Decks</h1>
+      <p class="text-sm text-zinc-400">Top-performing tournament leaders ranked by verified event finishes.</p>
+    </div>
+
+    {Object.keys(leadersByGame).length === 0 ? (
+      <div class="rounded-2xl border border-white/10 bg-white/[0.02] p-12 text-center text-zinc-400">
+        Tournament deck data is syncing — check back shortly.
+      </div>
+    ) : (
+      Object.entries(leadersByGame).map(([gameSlug, group]) => {
+        const total = group.leaders.reduce((s, l) => s + l.deck_count, 0) || 1;
+        return (
+          <div class="space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-2xl font-black text-white">{group.gameName}</h2>
+              <a href={`/${gameSlug}/decks`} class="text-xs font-bold text-orange-400 hover:underline">
+                All {group.gameName} Decks &rarr;
+              </a>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+              {group.leaders.map((leader, idx) => {
+                const share = Math.round((leader.deck_count / total) * 100);
+                return (
+                  <a
+                    href={`/${gameSlug}/decks/archetype/${leader.leader_id}`}
+                    class="group rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 p-4 flex gap-3 items-center transition-all"
+                  >
+                    <div class="w-14 h-20 rounded-lg overflow-hidden bg-black/40 shrink-0">
+                      {leader.leader_image && (
+                        <img
+                          src={cdnImageUrl(leader.leader_image, 160)}
+                          alt={leader.leader_name}
+                          loading="lazy"
+                          decoding="async"
+                          class="w-full h-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <span class="text-[10px] font-black uppercase text-orange-400">#{idx + 1} Meta</span>
+                      <p class="text-sm font-bold text-white line-clamp-2 group-hover:text-orange-300">{leader.leader_name}</p>
+                      <div class="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div class="h-full bg-gradient-to-r from-orange-500 to-amber-400" style={`width:${Math.max(6, share)}%`} />
+                      </div>
+                      <p class="text-[11px] text-zinc-400">{leader.deck_count} tops &middot; {share}% share</p>
+                    </div>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })
+    )}
+  </section>
+</BaseLayout>

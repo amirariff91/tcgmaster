@@ -1,0 +1,22 @@
+---
+import { safeRedirect } from '@tcgmaster/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { AuthForm } from '../components/auth/AuthForm';
+import { setPrivateHeaders } from '../lib/cache-headers';
+
+setPrivateHeaders(Astro.response.headers);
+const redirectTo = safeRedirect(Astro.url.searchParams.get('redirectTo'), '/collection');
+if (Astro.locals.user) {
+  return Astro.redirect(redirectTo, 302);
+}
+---
+
+<BaseLayout title="Create Account" noindex={true}>
+  <section class="container max-w-md pt-32 pb-24 space-y-6">
+    <div class="text-center space-y-2">
+      <h1 class="text-3xl font-black text-white">Join TCGMaster</h1>
+      <p class="text-sm text-zinc-400">Track your TCG collection value and get alerted on price moves.</p>
+    </div>
+    <AuthForm client:load mode="signup" redirectTo={redirectTo} />
+  </section>
+</BaseLayout>

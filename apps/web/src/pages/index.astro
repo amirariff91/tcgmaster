@@ -1,0 +1,109 @@
+---
+import { cachedFetch, dbQuery } from '@tcgmaster/shared';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import HeroCardsFan from '../components/home/HeroCardsFan.astro';
+import CardsMarquee, { type MarqueeCard } from '../components/home/CardsMarquee.astro';
+import CategoryCards from '../components/home/CategoryCards.astro';
+import { setCatalogCacheHeaders } from '../lib/cache-headers';
+
+setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 3600, swr: 86400 });
+
+const categories = [
+  { name: 'One Piece', slug: 'one-piece', cardCount: '10,000+' },
+  { name: 'Pokémon', slug: 'pokemon', cardCount: '20,000+' },
+  { name: 'Riftbound', slug: 'riftbound', cardCount: '1,400+' },
+  { name: 'Dragon Ball', slug: 'dbfw', cardCount: '5,200+' },
+  { name: 'Monsta Galaxy', slug: 'boboiboy', cardCount: '630+' },
+];
+
+// Single indexed query cached via LRU + Valkey (eliminates 9-wildcard seq scan on every visit)
+let marqueeCards: MarqueeCard[] = [];
+try {
+  marqueeCards = await cachedFetch('home:marquee:v2', 3600, async () => {
+    return dbQuery<MarqueeCard>(`
+      SELECT c.id, c.name, c.image_url, c.local_image_url
+      FROM cards c
+      JOIN card_price_current cpc ON cpc.card_id = c.id
+      WHERE (c.local_image_url IS NOT NULL OR c.image_url IS NOT NULL)
+        AND cpc.headline_cents IS NOT NULL
+        AND cpc.headline_cents >= 1500
+      ORDER BY cpc.headline_cents DESC
+      LIMIT 60
+    `);
+  });
+} catch (err) {
+  console.error('[home] marquee query fallback:', err);
+}
+---
+
+<BaseLayout>
+  <div class="min-h-screen bg-[#060c18] text-zinc-100 overflow-hidden font-sans pt-24 pb-20">
+    <section class="relative w-full flex flex-col items-center pt-10 md:pt-20 px-4">
+      <div class="absolute top-[-96px] left-0 w-full h-[800px] z-0 overflow-hidden pointer-events-none">
+        <img
+          src="/hero-bg.webp"
+          alt=""
+          fetchpriority="high"
+          decoding="async"
+          class="w-full h-full object-cover opacity-80 [mask-image:linear-gradient(to_bottom,black_50%,transparent_100%)]"
+        />
+      </div>
+
+      <div class="relative z-10 text-center flex flex-col items-center">
+        <h2
+          class="text-white text-[20px] sm:text-[25px] md:text-[41px] font-black tracking-widest uppercase mb-[-10px] md:mb-[-15px] z-20 drop-shadow-xl"
+          style="-webkit-text-stroke: 1px rgba(255,255,255,0.8);"
+        >
+          BECOME
+        </h2>
+        <h1 class="text-transparent bg-clip-text bg-gradient-to-b from-orange-400 to-orange-600 text-[48px] sm:text-[68px] md:text-[102px] font-black tracking-tighter uppercase leading-none z-10 drop-shadow-2xl whitespace-nowrap">
+          TCG MASTER
+        </h1>
+        <p class="mt-2 relative -top-2.5 text-white font-bold tracking-[0.2em] text-[10px] sm:text-[12px] md:text-[14px] uppercase max-w-xl mx-auto drop-shadow-md">
+          Track prices. Build decks. Stay informed.
+        </p>
+      </div>
+
+      <div class="w-full relative z-20 mt-[-35px] sm:mt-[-65px] mb-12">
+        <HeroCardsFan />
+      </div>
+
+      <div class="relative z-30 mt-[-30px] sm:mt-[-45px] mb-12 w-full max-w-xl px-4">
+        <a
+          href="/search"
+          class="group relative flex items-center justify-between w-full px-5 py-3.5 rounded-full bg-black/60 border border-white/20 hover:border-orange-500/50 backdrop-blur-xl shadow-[0_0_30px_rgba(0,0,0,0.6)] hover:shadow-[0_0_30px_rgba(249,115,22,0.3)] transition-all duration-300"
+        >
+          <div class="flex items-center gap-3 min-w-0">
+            <svg class="w-4 h-4 text-orange-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="8" stroke-width="2" />
+              <path stroke-linecap="round" stroke-width="2" d="m21 21-4.3-4.3" />
+            </svg>
+            <span class="text-xs sm:text-sm text-zinc-400 font-medium truncate">
+              Search 50,000+ cards across 5 games...
+            </span>
+          </div>
+          <span class="hidden sm:inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-orange-600 to-amber-500 text-xs font-bold text-white shrink-0">
+            Discover &rarr;
+          </span>
+        </a>
+
+        <div class="flex items-center justify-center gap-1.5 sm:gap-2 mt-3 overflow-x-auto py-1 text-[11px] font-semibold">
+          <a href="/search" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-orange-500 hover:text-white border border-white/10 text-zinc-300 shrink-0">All</a>
+          <a href="/one-piece" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-300 border border-white/10 text-zinc-300 shrink-0">One Piece</a>
+          <a href="/pokemon" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-cyan-500/20 hover:border-cyan-500/40 hover:text-cyan-300 border border-white/10 text-zinc-300 shrink-0">Pokémon</a>
+          <a href="/boboiboy" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-teal-500/20 hover:border-teal-500/40 hover:text-teal-300 border border-white/10 text-zinc-300 shrink-0">Monsta Galaxy</a>
+          <a href="/dbfw" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-amber-500/20 hover:border-amber-500/40 hover:text-amber-300 border border-white/10 text-zinc-300 shrink-0">Dragon Ball</a>
+          <a href="/riftbound" class="px-2.5 py-1 rounded-full bg-white/5 hover:bg-purple-500/20 hover:border-purple-500/40 hover:text-purple-300 border border-white/10 text-zinc-300 shrink-0">Riftbound</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container mx-auto px-4 mt-16 relative z-30 space-y-24">
+      <section class="w-screen relative left-1/2 -translate-x-1/2">
+        <CardsMarquee cards={marqueeCards} />
+      </section>
+
+      <CategoryCards categories={categories} />
+    </div>
+  </div>
+</BaseLayout>

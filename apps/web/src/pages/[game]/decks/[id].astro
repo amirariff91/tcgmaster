@@ -1,0 +1,145 @@
+---
+import { cachedFetch, cdnImageUrl, dbQuery, formatDate, isUuid } from '@tcgmaster/shared';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { FormattedPrice } from '../../../components/ui/FormattedPrice';
+import { setCatalogCacheHeaders } from '../../../lib/cache-headers';
+
+const gameSlug = (Astro.params.game || '').trim().toLowerCase();
+const deckId = (Astro.params.id || '').trim();
+
+interface DeckCardEntry {
+  count: number;
+  raw_card_name: string | null;
+  raw_card_id_string: string | null;
+  card_name: string | null;
+  card_slug: string | null;
+  set_slug: string | null;
+  image_url: string | null;
+  headline_cents: number | null;
+}
+
+interface DeckDetail {
+  id: string;
+  player_name: string | null;
+  placement: string | null;
+  source_url: string | null;
+  tournament_name: string;
+  tournament_date: string | null;
+  leader_name: string | null;
+  cards: DeckCardEntry[];
+}
+
+let deck: DeckDetail | null = null;
+
+if (isUuid(deckId)) {
+  try {
+    deck = await cachedFetch(`deck:detail:v2:${deckId}`, 600, async () => {
+      const headerRows = await dbQuery<Omit<DeckDetail, 'cards'>>(
+        `
+          SELECT d.id, d.player_name, d.placement, d.source_url,
+                 t.name AS tournament_name, t.date::text AS tournament_date,
+                 lc.name AS leader_name
+          FROM decks d
+          JOIN tournaments t ON t.id = d.tournament_id
+          LEFT JOIN cards lc ON lc.id = d.leader_card_id
+          WHERE d.id = $1
+          LIMIT 1
+        `,
+        [deckId],
+      );
+      if (!headerRows[0]) return null;
+
+      const cardRows = await dbQuery<DeckCardEntry>(
+        `
+          SELECT dc.count, dc.raw_card_name, dc.raw_card_id_string,
+                 c.name AS card_name, c.slug AS card_slug, s.slug AS set_slug,
+                 COALESCE(c.local_image_url, c.image_url) AS image_url,
+                 cpc.headline_cents
+          FROM deck_cards dc
+          LEFT JOIN cards c ON c.id = dc.card_id
+          LEFT JOIN sets s ON s.id = c.set_id
+          LEFT JOIN card_price_current cpc ON cpc.card_id = c.id
+          WHERE dc.deck_id = $1
+          ORDER BY dc.count DESC, COALESCE(c.name, dc.raw_card_name) ASC
+        `,
+        [deckId],
+      );
+
+      return { ...headerRows[0], cards: cardRows };
+    });
+  } catch (err) {
+    console.error(`[deck/${deckId}] DB error:`, err);
+  }
+}
+
+if (!deck) {
+  Astro.response.status = 404;
+} else {
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 600, swr: 3600 });
+}
+
+const totalCostUsd = deck
+  ? deck.cards.reduce((sum, c) => sum + ((c.headline_cents && c.headline_cents > 0 ? c.headline_cents / 100 : 0) * c.count), 0)
+  : 0;
+---
+
+<BaseLayout title={deck ? `${deck.leader_name || 'Decklist'} — ${deck.tournament_name}` : 'Deck Not Found'}>
+  {!deck ? (
+    <section class="container pt-32 pb-24 text-center">
+      <h1 class="text-3xl font-black text-white">Decklist Not Found</h1>
+    </section>
+  ) : (
+    <section class="container pt-28 pb-20 space-y-8">
+      <div class="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+        <div class="space-y-1">
+          <nav class="text-xs text-zinc-400 flex items-center gap-2">
+            <a href="/decks" class="hover:text-white">Decks</a>
+            <span>/</span>
+            <a href={`/${gameSlug}/decks`} class="hover:text-white">{gameSlug}</a>
+          </nav>
+          <h1 class="text-3xl font-black text-white">{deck.leader_name || 'Tournament Decklist'}</h1>
+          <p class="text-sm text-zinc-400">
+            {deck.placement || 'Top Cut'} &middot; {deck.player_name || 'Player'} &middot; {deck.tournament_name}
+            {deck.tournament_date ? ` (${formatDate(deck.tournament_date)})` : ''}
+          </p>
+        </div>
+        <div class="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-3 text-right">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Est. Raw Deck Cost</p>
+          <FormattedPrice client:load usd={totalCostUsd > 0 ? totalCostUsd : null} className="text-2xl font-black font-mono text-emerald-400" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-4">
+        {deck.cards.map((entry) => {
+          const href = entry.set_slug && entry.card_slug ? `/${gameSlug}/${entry.set_slug}/${entry.card_slug}` : '#';
+          const unitUsd = entry.headline_cents && entry.headline_cents > 0 ? entry.headline_cents / 100 : null;
+          return (
+            <a
+              href={href}
+              class="rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 overflow-hidden flex flex-col transition-all"
+            >
+              <div class="aspect-[63/88] bg-black/40 relative">
+                {entry.image_url && (
+                  <img
+                    src={cdnImageUrl(entry.image_url, 320)}
+                    alt={entry.card_name || entry.raw_card_name || ''}
+                    loading="lazy"
+                    decoding="async"
+                    class="w-full h-full object-cover"
+                  />
+                )}
+                <span class="absolute top-2 right-2 rounded-full bg-black/80 border border-white/20 px-2 py-0.5 text-xs font-black text-white">
+                  &times;{entry.count}
+                </span>
+              </div>
+              <div class="p-2.5 space-y-1">
+                <p class="text-xs font-bold text-white line-clamp-2">{entry.card_name || entry.raw_card_name}</p>
+                <FormattedPrice client:visible usd={unitUsd} className="text-xs font-mono font-bold text-emerald-400" />
+              </div>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  )}
+</BaseLayout>

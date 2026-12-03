@@ -1,0 +1,131 @@
+---
+import { cachedFetch, dbQuery, formatDate } from '@tcgmaster/shared';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import { SetBrowser, type SetCardRow } from '../../../components/cards/SetBrowser';
+import { setCatalogCacheHeaders } from '../../../lib/cache-headers';
+
+const gameSlug = (Astro.params.game || '').trim().toLowerCase();
+const setSlug = (Astro.params.set || '').trim();
+
+interface SetPageData {
+  gameName: string;
+  gameSlug: string;
+  setName: string;
+  setSlug: string;
+  releaseDate: string | null;
+  cardCount: number | null;
+  cards: SetCardRow[];
+}
+
+let data: SetPageData | null = null;
+
+try {
+  // Single cached DB fetch per request (eliminates Next.js double generateMetadata + page call!)
+  data = await cachedFetch(`set:page:v2:${gameSlug}:${setSlug}`, 3600, async () => {
+    const sets = await dbQuery<{
+      id: string;
+      name: string;
+      slug: string;
+      release_date: string | null;
+      card_count: number | null;
+      game_name: string;
+      game_slug: string;
+    }>(
+      `
+        SELECT s.id, s.name, s.slug, s.release_date::text AS release_date, s.card_count,
+               g.display_name AS game_name, g.slug AS game_slug
+        FROM sets s
+        JOIN games g ON g.id = s.game_id
+        WHERE g.slug = $1 AND s.slug = $2
+        LIMIT 1
+      `,
+      [gameSlug, setSlug],
+    );
+    const set = sets[0];
+    if (!set) return null;
+
+    const cards = await dbQuery<{
+      id: string;
+      name: string;
+      slug: string;
+      number: string;
+      rarity: string | null;
+      image_url: string | null;
+      local_image_url: string | null;
+      headline_cents: number | null;
+    }>(
+      `
+        SELECT c.id, c.name, c.slug, c.number, c.rarity, c.image_url, c.local_image_url, cpc.headline_cents
+        FROM cards c
+        LEFT JOIN card_price_current cpc ON cpc.card_id = c.id
+        WHERE c.set_id = $1
+        ORDER BY cpc.headline_cents DESC NULLS LAST, c.number ASC
+      `,
+      [set.id],
+    );
+
+    return {
+      gameName: set.game_name,
+      gameSlug: set.game_slug,
+      setName: set.name,
+      setSlug: set.slug,
+      releaseDate: set.release_date,
+      cardCount: set.card_count,
+      cards: cards.map((c) => ({
+        id: c.id,
+        name: c.name,
+        slug: c.slug,
+        number: c.number,
+        rarity: c.rarity,
+        imageUrl: c.local_image_url || c.image_url,
+        priceUsd: c.headline_cents && c.headline_cents > 0 ? c.headline_cents / 100 : null,
+      })),
+    };
+  });
+} catch (err) {
+  console.error(`[${gameSlug}/${setSlug}] DB error:`, err);
+}
+
+if (!data) {
+  Astro.response.status = 404;
+} else {
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 3600, swr: 86400 });
+}
+---
+
+<BaseLayout
+  title={data ? `${data.setName} Price Guide (${data.gameName})` : 'Set Not Found'}
+  description={data ? `Complete ${data.setName} card list and live market prices across ${data.cards.length} cards.` : 'Set not found.'}
+>
+  {!data ? (
+    <section class="container pt-32 pb-24 text-center space-y-4">
+      <h1 class="text-3xl font-black text-white">Set Not Found</h1>
+      <a href={`/${gameSlug}`} class="inline-block rounded-full bg-orange-500 px-6 py-2.5 text-sm font-bold text-white">Back to {gameSlug}</a>
+    </section>
+  ) : (
+    <section class="container pt-28 pb-20 space-y-8">
+      <div class="space-y-2 border-b border-white/10 pb-6">
+        <nav class="text-xs text-zinc-400 flex items-center gap-2">
+          <a href="/" class="hover:text-white">Home</a>
+          <span>/</span>
+          <a href={`/${data.gameSlug}`} class="hover:text-white">{data.gameName}</a>
+          <span>/</span>
+          <span class="text-zinc-200">{data.setName}</span>
+        </nav>
+        <h1 class="text-3xl md:text-4xl font-black text-white">{data.setName}</h1>
+        <p class="text-sm text-zinc-400">
+          {data.cards.length} cards
+          {data.releaseDate ? ` · Released ${formatDate(data.releaseDate)}` : ''}
+        </p>
+      </div>
+
+      <SetBrowser
+        client:load
+        gameSlug={data.gameSlug}
+        setSlug={data.setSlug}
+        cardCount={data.cardCount}
+        cards={data.cards}
+      />
+    </section>
+  )}
+</BaseLayout>

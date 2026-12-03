@@ -1,0 +1,118 @@
+---
+import { cachedFetch, cdnImageUrl, dbQuery, formatDate, isUuid } from '@tcgmaster/shared';
+import BaseLayout from '../../../../layouts/BaseLayout.astro';
+import { FormattedPrice } from '../../../../components/ui/FormattedPrice';
+import { setCatalogCacheHeaders } from '../../../../lib/cache-headers';
+
+const gameSlug = (Astro.params.game || '').trim().toLowerCase();
+const leaderId = (Astro.params.id || '').trim();
+
+interface ArchetypeData {
+  leaderName: string;
+  leaderImage: string | null;
+  decks: Array<{
+    id: string;
+    player_name: string | null;
+    placement: string | null;
+    tournament_name: string;
+    tournament_date: string | null;
+    est_cost_cents: number | null;
+  }>;
+}
+
+let archetype: ArchetypeData | null = null;
+
+if (isUuid(leaderId)) {
+  try {
+    archetype = await cachedFetch(`deck:archetype:v2:${leaderId}`, 600, async () => {
+      const leaders = await dbQuery<{ name: string; image: string | null }>(
+        `SELECT name, COALESCE(local_image_url, image_url) AS image FROM cards WHERE id = $1 LIMIT 1`,
+        [leaderId],
+      );
+      if (!leaders[0]) return null;
+
+      const decks = await dbQuery<ArchetypeData['decks'][number]>(
+        `
+          SELECT
+            d.id, d.player_name, d.placement,
+            t.name AS tournament_name, t.date::text AS tournament_date,
+            COALESCE(SUM(COALESCE(cpc.headline_cents, 0) * dc.count), 0)::int AS est_cost_cents
+          FROM decks d
+          JOIN tournaments t ON t.id = d.tournament_id
+          LEFT JOIN deck_cards dc ON dc.deck_id = d.id
+          LEFT JOIN card_price_current cpc ON cpc.card_id = dc.card_id
+          WHERE d.leader_card_id = $1
+          GROUP BY d.id, t.name, t.date
+          ORDER BY t.date DESC NULLS LAST
+          LIMIT 30
+        `,
+        [leaderId],
+      );
+
+      return {
+        leaderName: leaders[0].name,
+        leaderImage: leaders[0].image,
+        decks,
+      };
+    });
+  } catch (err) {
+    console.error(`[archetype/${leaderId}] DB error:`, err);
+  }
+}
+
+if (!archetype) {
+  Astro.response.status = 404;
+} else {
+  setCatalogCacheHeaders(Astro.response.headers, { sMaxAge: 600, swr: 3600 });
+}
+---
+
+<BaseLayout title={archetype ? `${archetype.leaderName} Archetype Decks` : 'Archetype Not Found'}>
+  {!archetype ? (
+    <section class="container pt-32 pb-24 text-center">
+      <h1 class="text-3xl font-black text-white">Archetype Not Found</h1>
+    </section>
+  ) : (
+    <section class="container pt-28 pb-20 space-y-8">
+      <div class="flex items-center gap-5 border-b border-white/10 pb-6">
+        {archetype.leaderImage && (
+          <img
+            src={cdnImageUrl(archetype.leaderImage, 160)}
+            alt={archetype.leaderName}
+            class="w-20 h-28 rounded-xl object-cover border border-white/15"
+          />
+        )}
+        <div>
+          <p class="text-xs font-bold uppercase tracking-[0.2em] text-orange-400">Deck Archetype</p>
+          <h1 class="text-3xl font-black text-white mt-1">{archetype.leaderName}</h1>
+          <p class="text-sm text-zinc-400 mt-1">{archetype.decks.length} verified tournament finishes</p>
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        {archetype.decks.map((d) => (
+          <a
+            href={`/${gameSlug}/decks/${d.id}`}
+            class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#0b1329]/80 hover:border-orange-500/40 px-5 py-4 transition-all"
+          >
+            <div>
+              <span class="text-xs font-black uppercase text-amber-400 mr-2">{d.placement || 'Top Cut'}</span>
+              <span class="text-sm font-bold text-white">{d.player_name || 'Player'}</span>
+              <p class="text-xs text-zinc-400 mt-0.5">
+                {d.tournament_name}{d.tournament_date ? ` · ${formatDate(d.tournament_date)}` : ''}
+              </p>
+            </div>
+            <div class="text-right">
+              <p class="text-[10px] uppercase text-zinc-500">Est. Cost</p>
+              <FormattedPrice
+                client:visible
+                usd={d.est_cost_cents && d.est_cost_cents > 0 ? d.est_cost_cents / 100 : null}
+                className="font-mono font-bold text-emerald-400"
+              />
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+</BaseLayout>
