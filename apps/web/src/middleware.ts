@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { getSessionFromRequest, isAdminEmail, safeRedirect } from '@tcgmaster/shared';
+import { getSessionFromRequest, hasSessionCookie, isAdminEmail, safeRedirect } from '@tcgmaster/shared';
 
 const RETIRED_REDIRECTS: Record<string, string> = {
   '/market': '/search',
@@ -58,6 +58,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   const response = await next();
+
+  // Never let personalised or cookie-setting responses into shared caches.
+  // BaseLayout renders the signed-in user (name/avatar) and card pages render `isSignedIn`,
+  // so any request carrying a Better Auth session cookie must bypass Cloudflare / browser
+  // shared caching even if the page itself called setCatalogCacheHeaders().
+  if (hasSessionCookie(context.request.headers.get('cookie')) || response.headers.has('set-cookie')) {
+    response.headers.set('Cache-Control', 'private, no-store, max-age=0');
+    response.headers.set('CDN-Cache-Control', 'no-store');
+  }
 
   // Security headers on every response
   response.headers.set('X-Content-Type-Options', 'nosniff');

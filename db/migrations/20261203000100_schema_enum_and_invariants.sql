@@ -38,92 +38,37 @@ ALTER TABLE price_quarantine
     'unsupported-grade'
   ));
 
--- 3. Quarantine (NEVER silently delete!) any legacy non-positive or non-canonical rows before enabling CHECKs
-DO $$
-DECLARE
-  valid_grades CONSTANT text[] := ARRAY[
-    'raw','psa7','psa8','psa9','psa95','psa10',
-    'bgs8','bgs85','bgs9','bgs95','bgs10','bgs10bl',
-    'cgc8','cgc85','cgc9','cgc95','cgc10','cgc10p',
-    'ars8','ars9','ars10','ars10plus'
-  ];
-BEGIN
-  -- Bypass append-only trigger strictly inside this audited migration block if present
-  SET LOCAL tcgmaster.allow_quarantine_move = 'on';
-
-  INSERT INTO price_quarantine (
-    card_id, source, grade, price, price_native, currency, price_kind, reason, evidence, observed_at
-  )
-  SELECT
-    ph.card_id,
-    ph.source,
-    CASE WHEN ph.grade = ANY(valid_grades) THEN ph.grade ELSE 'raw' END,
-    CASE WHEN ph.price IS NOT NULL AND ph.price >= 0 AND ph.price = ph.price THEN ph.price ELSE 0 END,
-    ph.price_native,
-    ph.currency,
-    ph.price_kind,
-    CASE
-      WHEN ph.price IS NULL OR ph.price <= 0 OR ph.price <> ph.price THEN 'invalid-price'
-      ELSE 'unsupported-grade'
-    END,
-    jsonb_build_object(
-      'migrated_from', 'price_history',
-      'original_grade', ph.grade,
-      'original_price', ph.price,
-      'recorded_at', ph.recorded_at
-    ),
-    ph.recorded_at
-  FROM price_history ph
-  WHERE ph.price IS NULL
-     OR ph.price <= 0
-     OR ph.price <> ph.price
-     OR NOT (ph.grade = ANY(valid_grades));
-
-  DELETE FROM price_history ph
-  WHERE ph.price IS NULL
-     OR ph.price <= 0
-     OR ph.price <> ph.price
-     OR NOT (ph.grade = ANY(valid_grades));
-END $$;
-
--- 4. Formal price_history invariants (positive finite price + closed canonical grade vocabulary)
+-- 3. Formal price_history invariant: strictly positive, non-NaN price.
+--    Added NOT VALID then VALIDATEd so the ACCESS EXCLUSIVE lock is held only for the catalog update;
+--    validation runs under SHARE UPDATE EXCLUSIVE (reads and writes continue).
+--    Pre-flight against prod (2026-12-03): 0 / 4,055,720 rows violate this.
+--
+--    NOTE: grade is intentionally NOT constrained to the 22-value CanonicalGrade vocabulary.
+--    Prod holds ~324k legitimate rows in other grades (psa1-6, cgc0-7.5, cgc10.5, bare '10' from
+--    SnkrDunk, ALT 'Auth'/'PRI', ...). A closed CHECK would hide that data and reject live scraper
+--    writes. CanonicalGrade governs only the UI filter / alert vocabulary.
+ALTER TABLE price_history DROP CONSTRAINT IF EXISTS price_history_grade_canonical_check;
 ALTER TABLE price_history DROP CONSTRAINT IF EXISTS price_history_price_positive_check;
 ALTER TABLE price_history
   ADD CONSTRAINT price_history_price_positive_check
-  CHECK (price > 0 AND price = price);
+  CHECK (price > 0 AND price = price) NOT VALID;
+ALTER TABLE price_history VALIDATE CONSTRAINT price_history_price_positive_check;
 
-ALTER TABLE price_history DROP CONSTRAINT IF EXISTS price_history_grade_canonical_check;
-ALTER TABLE price_history
-  ADD CONSTRAINT price_history_grade_canonical_check
-  CHECK (grade IN (
-    'raw','psa7','psa8','psa9','psa95','psa10',
-    'bgs8','bgs85','bgs9','bgs95','bgs10','bgs10bl',
-    'cgc8','cgc85','cgc9','cgc95','cgc10','cgc10p',
-    'ars8','ars9','ars10','ars10plus'
-  ));
-
--- 5. Formal card_price_current coherence constraint
---    (headline_cents IS NULL) <=> (headline_source IS NULL), positive cents, and headline_source exists in source_prices
-UPDATE card_price_current
-SET headline_cents = NULL,
-    headline_source = NULL,
-    headline_kind = NULL,
-    headline_currency = NULL,
-    headline_grade = NULL
-WHERE (headline_cents IS NULL) <> (headline_source IS NULL)
-   OR (headline_cents IS NOT NULL AND headline_cents <= 0)
-   OR (headline_source IS NOT NULL AND NOT (source_prices ? headline_source));
-
+-- 4. Formal card_price_current headline coherence:
+--    (headline_cents IS NULL) <=> (headline_source IS NULL), and headline_cents > 0.
+--    Membership of headline_source in source_prices is NOT required: graded-only headlines
+--    (e.g. ALT/Fanatics PSA-slab sales living in graded_prices) are legitimate (205 rows on prod).
+--    Pre-flight against prod: 0 / 43,795 rows violate this.
 ALTER TABLE card_price_current DROP CONSTRAINT IF EXISTS card_price_current_headline_coherence_check;
 ALTER TABLE card_price_current
   ADD CONSTRAINT card_price_current_headline_coherence_check
   CHECK (
     (headline_cents IS NULL) = (headline_source IS NULL)
     AND (headline_cents IS NULL OR headline_cents > 0)
-    AND (headline_source IS NULL OR source_prices ? headline_source)
-  );
+  ) NOT VALID;
+ALTER TABLE card_price_current VALIDATE CONSTRAINT card_price_current_headline_coherence_check;
 
--- 6. Formal price_alerts arithmetic safety constraints (prevents div-by-zero +Infinity% notifications)
+-- 5. Formal price_alerts arithmetic safety constraints (prevents div-by-zero +Infinity% notifications)
 UPDATE price_alerts
 SET baseline_price = NULL
 WHERE baseline_price IS NOT NULL AND baseline_price <= 0;
@@ -138,7 +83,7 @@ ALTER TABLE price_alerts
   ADD CONSTRAINT price_alerts_baseline_positive_check
   CHECK (baseline_price IS NULL OR baseline_price > 0);
 
--- 7. Atomic non-downgrade trigger on card_source_mapping (eliminates TOCTOU race)
+-- 6. Atomic non-downgrade trigger on card_source_mapping (eliminates TOCTOU race)
 CREATE OR REPLACE FUNCTION prevent_confirmed_mapping_downgrade()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -159,7 +104,7 @@ CREATE TRIGGER trg_prevent_confirmed_mapping_downgrade
 BEFORE UPDATE ON card_source_mapping
 FOR EACH ROW EXECUTE FUNCTION prevent_confirmed_mapping_downgrade();
 
--- 8. Atomic transactional quarantine RPC (enforces NO DELETE DATA mathematically inside Postgres)
+-- 7. Atomic transactional quarantine RPC (enforces NO DELETE DATA mathematically inside Postgres)
 --    Copies matching price_history rows -> price_quarantine, removes them from price_history,
 --    and scrubs the corrupted source from card_price_current in ONE atomic transaction.
 CREATE OR REPLACE FUNCTION quarantine_and_move_history(

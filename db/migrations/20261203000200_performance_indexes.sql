@@ -14,9 +14,8 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cards_name_trgm
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_sets_name_trgm
   ON sets USING gin (name gin_trgm_ops);
 
--- Headline price ranking & sorting (card_price_current.headline_cents previously had ZERO index!)
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_card_price_current_headline
-  ON card_price_current (headline_cents DESC NULLS LAST);
+-- (Headline ranking is already served by prod's existing idx_cpc_headline (headline_cents DESC NULLS LAST);
+--  a duplicate index here would only add write amplification.)
 
 -- Card detail & 24h delta composite index (replaces separate single-column scans)
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_price_history_card_recorded
