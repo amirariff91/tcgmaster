@@ -36,11 +36,8 @@ COPY package.json bun.lock ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/web/package.json ./apps/web/
 # Exclude packages/workers so Puppeteer/Chromium/cheerio are never installed in web runner
-RUN bun -e '
-  const p = JSON.parse(await Bun.file("package.json").text());
-  p.workspaces = ["packages/shared", "apps/web"];
-  await Bun.write("package.json", JSON.stringify(p, null, 2));
-' && bun install --production
+RUN bun -e 'const p = JSON.parse(await Bun.file("package.json").text()); p.workspaces = ["packages/shared", "apps/web"]; await Bun.write("package.json", JSON.stringify(p, null, 2));' \
+    && bun install --production
 
 FROM node:22-slim AS runner
 WORKDIR /app

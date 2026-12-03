@@ -1,7 +1,9 @@
-# Host node_modules must never enter the image: native binaries are built for the
-# host arch (macOS/arm64) and break the Linux build. Deps are installed inside.
+# Host node_modules and build outputs must never enter the Docker build context.
 node_modules
-.next
+**/node_modules
+apps/web/dist
+apps/web/.astro
+coverage
 
 .git
 .gitignore
@@ -12,9 +14,10 @@ node_modules
 *.log
 logs
 
-# Dev-only surface
+# Dev-only / non-runtime files
 e2e
-.playwright-mcp
-.claude
 docs
-supabase/.temp
+.agents
+.github
+playwright-report
+test-results
